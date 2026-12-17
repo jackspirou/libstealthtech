@@ -45,6 +45,37 @@
   var profileButtonsContainer = $("#profile-buttons");
   var newProfileBtn = $("#new-profile-btn");
   var profileEmpty = $("#profile-empty");
+  // renderProfiles() makes these buttons and owns the list
+  var profileButtons = [];
+
+  // Button groups. The page has these from the start, so the lists are constant.
+  var inputButtons = $$("[data-input]");
+  var modeButtons = $$(".btn-option[data-mode]");
+  var shapeButtons = $$("[data-shape]");
+  var mediaButtons = [
+    { el: $("#play-pause-btn"), action: "play-pause", value: 1, label: "Play/Pause" },
+    { el: $("#skip-fwd-btn"), action: "skip", value: 0, label: "Skip forward" },
+    { el: $("#skip-back-btn"), action: "skip", value: 1, label: "Skip back" },
+  ];
+
+  // The saved device row and the "or" divider of each transport
+  var savedDeviceRows = [$("#server-saved-device"), $("#bt-saved-device")];
+  var scanDividers = [$("#server-scan-divider"), $("#bt-scan-divider")];
+
+  // The button of a group that shows as selected, or null
+  function activeButton(buttons) {
+    for (var i = 0; i < buttons.length; i++) {
+      if (buttons[i].classList.contains("active")) return buttons[i];
+    }
+    return null;
+  }
+
+  // Show one button of a group as selected. With null, no button is selected.
+  function selectButton(buttons, selected) {
+    buttons.forEach(function (btn) {
+      btn.classList.toggle("active", btn === selected);
+    });
+  }
 
   // ---------- Percentage display helper ----------
 
@@ -157,99 +188,59 @@
 
   // ---------- Notification log ----------
 
-  var fwTypeNames = { 1: "MCU", 2: "DSP", 3: "EQ" };
+  // The log card is closed by default. The entries stay in memory, and the
+  // page gets their nodes only while the card is open.
+  var LOG_LIMIT = 200;
+  var logCard = $("#log-card");
+  var logEntries = [];
+  var logStale = false; // the entries changed while the card was closed
+  var logTimeFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "numeric", second: "numeric", hour12: true });
 
-  var logFormatters = {
-    Volume: function (v) {
-      return "Volume: " + v + "/36";
-    },
-    CenterVolume: function (v) {
-      return "Center: " + v + "/30";
-    },
-    Treble: function (v) {
-      return "Treble: " + v + "/20";
-    },
-    Bass: function (v) {
-      return "Bass: " + v + "/20";
-    },
-    MuteState: function (v) {
-      return "Mute: " + (v ? "on" : "off");
-    },
-    QuietMode: function (v) {
-      return "Quiet Mode: " + (v ? "on" : "off");
-    },
-    Balance: function (v) {
-      return "Balance: " + v + "/100";
-    },
-    Layout: function (v) {
-      return "Layout: " + v;
-    },
-    CurrentInput: function (v) {
-      return "Input: " + v;
-    },
-    Power: function (v) {
-      return "Power: " + (v ? "on" : "standby");
-    },
-    CurrentSoundMode: function (v) {
-      return "Sound Mode: " + v;
-    },
-    Covering: function (v) {
-      return "Covering: " + v;
-    },
-    ArmType: function (v) {
-      return "Arm Type: " + v;
-    },
-    SubwooferConnected: function (v) {
-      return "Subwoofer: " + (v ? "connected" : "disconnected");
-    },
-    RearVolume: function (v) {
-      return "Rear: " + v + "/30";
-    },
-    FirmwareVersion: function (v) {
-      var name = fwTypeNames[v.fw_type] || "Type " + v.fw_type;
-      return "Firmware " + name + ": v" + v.major + "." + v.minor;
-    },
-  };
+  function logNode(entry) {
+    var node = document.createElement("div");
+    node.className = "log-entry";
+    node.innerHTML =
+      '<span class="log-time">' +
+      logTimeFormat.format(entry.time) +
+      "." +
+      String(entry.time.getMilliseconds()).padStart(3, "0") +
+      '</span><span class="log-message">' +
+      escapeHtml(entry.message) +
+      "</span>";
+    return node;
+  }
 
-  function formatLogMessage(message) {
-    var parsed;
-    try {
-      parsed = JSON.parse(message);
-    } catch (e) {
-      return message;
-    }
-    if (typeof parsed !== "object" || parsed === null) return message;
-    var keys = Object.keys(parsed);
-    if (keys.length !== 1) return message;
-    var fmt = logFormatters[keys[0]];
-    return fmt ? fmt(parsed[keys[0]]) : message;
+  // Make the list again from the entries in memory. The empty text stays
+  // the first child.
+  function showLog() {
+    logStale = false;
+    logContainer.textContent = "";
+    logEmpty.style.display = logEntries.length ? "none" : "";
+    logContainer.appendChild(logEmpty);
+    logEntries.forEach(function (entry) {
+      logContainer.appendChild(logNode(entry));
+    });
+    logContainer.scrollTop = logContainer.scrollHeight;
   }
 
   function addLogEntry(message) {
-    if (logEmpty) {
-      logEmpty.style.display = "none";
+    var entry = { time: new Date(), message: message };
+    logEntries.push(entry);
+    if (logEntries.length > LOG_LIMIT) logEntries.shift();
+    if (logCard.classList.contains("collapsed")) {
+      logStale = true;
+      return;
     }
-
-    var entry = document.createElement("div");
-    entry.className = "log-entry";
-
-    var now = new Date();
-    var time = now.toLocaleTimeString("en-US", { hour12: true }) + "." + String(now.getMilliseconds()).padStart(3, "0");
-
-    entry.innerHTML =
-      '<span class="log-time">' +
-      time +
-      '</span><span class="log-message">' +
-      escapeHtml(formatLogMessage(message)) +
-      "</span>";
-
-    logContainer.appendChild(entry);
-    logContainer.scrollTop = logContainer.scrollHeight;
-
-    // Keep log to 200 entries max
-    while (logContainer.children.length > 201) {
+    if (logStale) {
+      showLog();
+      return;
+    }
+    logEmpty.style.display = "none";
+    logContainer.appendChild(logNode(entry));
+    while (logContainer.children.length > LOG_LIMIT + 1) {
       logContainer.removeChild(logContainer.children[1]);
     }
+    logContainer.scrollTop = logContainer.scrollHeight;
   }
 
   function escapeHtml(text) {
@@ -257,9 +248,8 @@
   }
 
   clearLogBtn.addEventListener("click", function () {
-    logContainer.innerHTML =
-      '<div class="log-empty" id="log-empty">No notifications yet. Connect to a device to begin.</div>';
-    logEmpty = logContainer.querySelector("#log-empty");
+    logEntries = [];
+    showLog();
     trackEvent("log_clear");
   });
 
@@ -271,7 +261,7 @@
 
   function registerTransport(name, transport) {
     transports[name] = transport;
-    // If the initial timer already fired (e.g. slow WASM load), re-resolve now
+    // A transport that registers after the first resolution changes the result
     if (transportResolved) {
       resolveTransports();
     }
@@ -340,7 +330,7 @@
   });
 
   // ---------- Auto-detect available transports ----------
-  // Wait briefly for scripts to register, then decide mode and tab visibility.
+  // When the document is ready, decide mode and tab visibility.
 
   function resolveTransports() {
     transportResolved = true;
@@ -368,55 +358,54 @@
     switchMode(mode);
   }
 
-  // Short delay so both <script src="app.js"> and <script type="module" src="bluetooth.js"> can register
-  setTimeout(resolveTransports, 120);
+  // Each transport script registers before the document is ready: app.js when
+  // it runs, and the bluetooth.js module before it waits for its WASM. If a
+  // script does not load, the event occurs with the transports that did.
+  document.addEventListener("DOMContentLoaded", resolveTransports);
 
   // ---------- Controls enabled/disabled ----------
 
-  function setControlsEnabled(enabled, opts) {
-    var skipPower = opts && opts.skipPower;
+  // The connection and the power state that the UI shows. Each is null until
+  // a transport reports it.
+  var deviceConnected = null;
+  var devicePoweredOn = null;
+
+  // The controls work only with a connected device. In standby, only the
+  // power button works. Until the device reports its power state, the
+  // controls show as enabled, but their handlers ignore each action.
+  function controlsEnabled() {
+    return deviceConnected === true && devicePoweredOn !== false;
+  }
+
+  var shownControls = null;
+
+  function applyControlState() {
+    var next = deviceConnected !== true ? "off" : controlsEnabled() ? "on" : "standby";
+    if (next === shownControls) return;
+    shownControls = next;
+    setControlsEnabled(next === "on", next !== "off");
+  }
+
+  function setControlsEnabled(enabled, powerEnabled) {
     Object.keys(sliders).forEach(function (key) {
       sliders[key].el.disabled = !enabled;
     });
     Object.keys(toggles).forEach(function (key) {
-      if (skipPower && key === "power") return;
-      toggles[key].el.disabled = !enabled;
+      toggles[key].el.disabled = key === "power" ? !powerEnabled : !enabled;
     });
-    $$("[data-input]").forEach(function (btn) {
-      btn.disabled = !enabled;
-    });
-    $$(".btn-option[data-mode]").forEach(function (btn) {
-      btn.disabled = !enabled;
-    });
-    $$(".profile-btn-wrap .btn-option").forEach(function (btn) {
-      btn.disabled = !enabled;
+    [inputButtons, modeButtons, shapeButtons, profileButtons].forEach(function (buttons) {
+      buttons.forEach(function (btn) {
+        btn.disabled = !enabled;
+      });
     });
     if (newProfileBtn) newProfileBtn.disabled = !enabled;
-    $$("[data-shape]").forEach(function (btn) {
-      btn.disabled = !enabled;
+    mediaButtons.forEach(function (cfg) {
+      if (cfg.el) cfg.el.disabled = !enabled;
     });
-    var mediaBtn = $("#play-pause-btn");
-    if (mediaBtn) mediaBtn.disabled = !enabled;
-    var skipFwd = $("#skip-fwd-btn");
-    if (skipFwd) skipFwd.disabled = !enabled;
-    var skipBack = $("#skip-back-btn");
-    if (skipBack) skipBack.disabled = !enabled;
   }
 
   // Start with controls disabled
-  setControlsEnabled(false);
-
-  // ---------- Standby mode (power off) ----------
-
-  // Authoritative power state flag, distinct from the DOM attribute
-  // which may not be set before the first Power notification arrives.
-  var devicePoweredOn = false;
-
-  function setStandbyMode(standby) {
-    if (devicePoweredOn === !standby) return;
-    devicePoweredOn = !standby;
-    setControlsEnabled(!standby, { skipPower: true });
-  }
+  applyControlState();
 
   // ---------- UI state updates ----------
 
@@ -471,158 +460,215 @@
     pit: "Pit",
   };
 
-  function updateUI(state) {
-    if (!state) return;
+  var shownDeviceName = null;
 
-    // Connection status
-    if (state.connected != null) {
-      if (state.connected) {
-        statusDot.className = "status-dot connected";
-        statusText.innerHTML =
-          "Connected" + (state.name ? ' <span class="status-device-name">- ' + escapeHtml(state.name) + "</span>" : "");
-        setControlsEnabled(true);
-        document.title = "Connected" + (state.name ? " - " + state.name : "") + " | StealthTech";
+  // Show a report of the connection state. A transport sends the state with
+  // each update, so only a change has an effect. A transport also changes the
+  // connection card when it starts a connection or when a connection fails.
+  // Thus the state of the card is a part of the comparison.
+  function showConnection(connected, name) {
+    var card = connected ? "connected" : "disconnected";
+    var changed = connected !== deviceConnected || !connectionPanel || connectionPanel.dataset.state !== card;
+    if (!changed && name === shownDeviceName) return;
+    deviceConnected = connected;
+    shownDeviceName = name;
 
-        // Update card state
-        if (connectionPanel) connectionPanel.dataset.state = "connected";
-        if (connectedDevice) connectedDevice.style.display = "";
+    if (connected) {
+      statusDot.className = "status-dot connected";
+      statusText.innerHTML =
+        "Connected" + (name ? ' <span class="status-device-name">- ' + escapeHtml(name) + "</span>" : "");
+      document.title = "Connected" + (name ? " - " + name : "") + " | StealthTech";
 
-        // Hide connecting indicators and connection controls for both modes
-        if (btConnectingIndicator) btConnectingIndicator.style.display = "none";
-        if (btConnectionControls) btConnectionControls.style.display = "none";
-        if (srvConnectingIndicator) srvConnectingIndicator.style.display = "none";
-        if (srvConnectionControls) srvConnectionControls.style.display = "none";
+      // Update card state
+      if (connectionPanel) connectionPanel.dataset.state = "connected";
+      if (connectedDevice) connectedDevice.style.display = "";
 
-        // Hide saved device rows, labels, and "or" dividers while connected
-        var ssd = $("#server-saved-device");
-        var sod = $("#server-scan-divider");
-        var bsd = $("#bt-saved-device");
-        var bod = $("#bt-scan-divider");
-        if (ssd) ssd.style.display = "none";
-        if (sod) sod.style.display = "none";
-        if (bsd) bsd.style.display = "none";
-        if (bod) bod.style.display = "none";
+      // Hide connecting indicators and connection controls for both modes
+      if (btConnectingIndicator) btConnectingIndicator.style.display = "none";
+      if (btConnectionControls) btConnectionControls.style.display = "none";
+      if (srvConnectingIndicator) srvConnectingIndicator.style.display = "none";
+      if (srvConnectionControls) srvConnectionControls.style.display = "none";
 
-        // Set device name in the connected panel
-        if (connDeviceName) connDeviceName.textContent = state.name || "StealthTech Device";
-        if (connectionSummary) connectionSummary.innerHTML = '<span class="card-summary-dot connected"></span>' + escapeHtml(state.name || "Connected");
-        trackEvent("device_connected", { device_name: state.name, transport: activeMode });
-      } else {
-        statusDot.className = "status-dot";
-        statusText.textContent = "Disconnected";
-        if (connectionSummary) connectionSummary.innerHTML = '<span class="card-summary-dot"></span>Disconnected';
-        trackEvent("device_disconnected");
-        setControlsEnabled(false);
-        devicePoweredOn = false;
-        _defaultInitialized = false;
-        defaultProfile = null;
-        _endTransition();
-        _profileGeneration++;
-        saveActiveProfileName(null);
-        renderProfiles();
-        document.title = "StealthTech Remote";
+      // Hide saved device rows, labels, and "or" dividers while connected
+      savedDeviceRows.concat(scanDividers).forEach(function (el) {
+        if (el) el.style.display = "none";
+      });
 
-        // Update card state
-        if (connectionPanel) connectionPanel.dataset.state = "disconnected";
-        if (connectedDevice) connectedDevice.style.display = "none";
+      // Set device name in the connected panel
+      if (connDeviceName) connDeviceName.textContent = name || "StealthTech Device";
+      if (connectionSummary) connectionSummary.innerHTML = '<span class="card-summary-dot connected"></span>' + escapeHtml(name || "Connected");
+      if (changed) trackEvent("device_connected", { device_name: name || undefined, transport: activeMode });
+    } else {
+      statusDot.className = "status-dot";
+      statusText.textContent = "Disconnected";
+      if (connectionSummary) connectionSummary.innerHTML = '<span class="card-summary-dot"></span>Disconnected';
+      trackEvent("device_disconnected");
+      devicePoweredOn = null;
+      _defaultInitialized = false;
+      defaultProfile = null;
+      _endTransition();
+      _profileGeneration++;
+      saveActiveProfileName(null);
+      renderProfiles();
+      document.title = "StealthTech Remote";
 
-        // Hide connecting indicators, restore connection controls for both modes
-        if (btConnectingIndicator) btConnectingIndicator.style.display = "none";
-        if (btConnectionControls) btConnectionControls.style.display = "";
-        if (srvConnectingIndicator) srvConnectingIndicator.style.display = "none";
-        if (srvConnectionControls) srvConnectionControls.style.display = "";
+      // Update card state
+      if (connectionPanel) connectionPanel.dataset.state = "disconnected";
+      if (connectedDevice) connectedDevice.style.display = "none";
 
-        // Clear firmware text and hide update banner
-        if (connFwText) connFwText.textContent = "";
-        if (fwBanner) fwBanner.style.display = "none";
-      }
+      // Hide connecting indicators, restore connection controls for both modes
+      if (btConnectingIndicator) btConnectingIndicator.style.display = "none";
+      if (btConnectionControls) btConnectionControls.style.display = "";
+      if (srvConnectingIndicator) srvConnectingIndicator.style.display = "none";
+      if (srvConnectionControls) srvConnectionControls.style.display = "";
+
+      // Clear firmware text and hide update banner
+      if (connFwText) connFwText.textContent = "";
+      if (fwBanner) fwBanner.style.display = "none";
     }
+  }
 
-    // Device-level toggles — always apply, even during profile transitions.
-    // A power-off notification is authoritative and must never be suppressed.
+  var sliderStateKeys = {
+    volume: "volume",
+    bass: "bass",
+    treble: "treble",
+    "center-volume": "center_volume",
+    "rear-volume": "rear_channel_volume",
+    balance: "balance",
+  };
+
+  // Show the connection, the power state, and the enabled state of the
+  // controls. These always apply at once: the control handlers read them, and
+  // a power-off report is authoritative also during a profile transition.
+  function showStatus(state) {
+    if (state.connected != null) {
+      showConnection(!!state.connected, state.connected ? state.name || null : null);
+    }
     if (state.power != null) {
       toggles.power.el.classList.toggle("active", !!state.power);
       toggles.power.el.setAttribute("aria-pressed", state.power);
-      setStandbyMode(!state.power);
+      // A report that comes with no connection says nothing about the next device
+      if (deviceConnected === true) devicePoweredOn = !!state.power;
     }
-    if (state.mute != null) {
-      toggles.mute.el.classList.toggle("active", !!state.mute);
-      toggles.mute.el.setAttribute("aria-pressed", state.mute);
-    }
-    if (state.quiet_couch != null) {
-      toggles.quietCouch.el.classList.toggle("active", !!state.quiet_couch);
-      toggles.quietCouch.el.setAttribute("aria-pressed", state.quiet_couch);
-    }
+    applyControlState();
+  }
 
-    // Skip EQ/slider/button updates while a profile transition is in progress.
-    // The sendProfileCommands success handler sets the correct UI state; this gate
-    // prevents stale BLE notifications from overwriting it during the settling period.
+  // Add the values of one state report to a view. A later report replaces
+  // the values of an earlier one. A profile transition and a slider in use
+  // refuse a value when the report arrives, as they did before.
+  function collectValues(view, state) {
+    if (state.mute != null) view.mute = state.mute;
+    if (state.quiet_couch != null) view.quietCouch = state.quiet_couch;
+
+    // Normalize both server and BLE format strings
+    var input = state.input ? inputNormalize[state.input] || state.input : null;
+    // The reports during a profile transition are stale. The success handler
+    // of sendProfileCommands sets the sliders, the input, and the sound mode.
     if (!applyingProfile) {
-      // Sliders (skip updates for any slider currently being dragged)
-      var sliderStateKeys = {
-        volume: "volume",
-        bass: "bass",
-        treble: "treble",
-        "center-volume": "center_volume",
-        "rear-volume": "rear_channel_volume",
-        balance: "balance",
-      };
       Object.keys(sliderStateKeys).forEach(function (key) {
-        var val = state[sliderStateKeys[key]];
-        if (val != null) setSlider(key, val);
+        var value = state[sliderStateKeys[key]];
+        if (value != null && !sliders[key]._dragging && !sliders[key]._pending) view.sliders[key] = value;
       });
+      // A report with no input or no sound mode clears that selection
+      view.selection = {
+        input: input,
+        mode: state.sound_mode ? modeNormalize[state.sound_mode] || state.sound_mode : null,
+      };
+    }
+    // The media controls follow the input of the last report
+    view.mediaInput = input;
+    if (state.config_shape != null) view.shape = shapeNormalize[state.config_shape] || state.config_shape;
+    if (state.subwoofer_connected != null) view.subwoofer = !!state.subwoofer_connected;
+    if (state.firmware) view.firmware = state.firmware;
+  }
 
-      // Input buttons (normalize both server and BLE format strings)
-      var normalizedInput = state.input ? inputNormalize[state.input] || state.input : null;
-      $$("[data-input]").forEach(function (btn) {
-        btn.classList.toggle("active", normalizedInput === inputMap[btn.dataset.input]);
-      });
+  function showValues(view) {
+    if (view.mute != null) {
+      toggles.mute.el.classList.toggle("active", !!view.mute);
+      toggles.mute.el.setAttribute("aria-pressed", view.mute);
+    }
+    if (view.quietCouch != null) {
+      toggles.quietCouch.el.classList.toggle("active", !!view.quietCouch);
+      toggles.quietCouch.el.setAttribute("aria-pressed", view.quietCouch);
+    }
 
-      // Mode buttons (normalize both server and BLE format strings)
-      var normalizedMode = state.sound_mode ? modeNormalize[state.sound_mode] || state.sound_mode : null;
-      $$(".btn-option[data-mode]").forEach(function (btn) {
-        btn.classList.toggle("active", normalizedMode === modeMap[btn.dataset.mode]);
+    // A transition can start between the report and the frame that shows it
+    if (!applyingProfile) {
+      Object.keys(view.sliders).forEach(function (key) {
+        setSlider(key, view.sliders[key]);
       });
+      if (view.selection) {
+        inputButtons.forEach(function (btn) {
+          btn.classList.toggle("active", view.selection.input === inputMap[btn.dataset.input]);
+        });
+        modeButtons.forEach(function (btn) {
+          btn.classList.toggle("active", view.selection.mode === modeMap[btn.dataset.mode]);
+        });
+      }
     }
 
     updateSaveRowVisibility();
 
     // Capture default profile during initialization (connect); after that, only autoUpdateActiveProfile can update it
     if (!_defaultInitialized && !applyingProfile) {
-      var captured = buildProfileFromSliders();
-      defaultProfile = captured;
+      defaultProfile = buildProfileFromSliders();
     }
 
-    // Config shape buttons
-    if (state.config_shape != null) {
-      var normalizedShape = shapeNormalize[state.config_shape] || state.config_shape;
-      $$("[data-shape]").forEach(function (btn) {
-        btn.classList.toggle("active", normalizedShape === shapeMap[btn.dataset.shape]);
+    if (view.shape != null) {
+      shapeButtons.forEach(function (btn) {
+        btn.classList.toggle("active", view.shape === shapeMap[btn.dataset.shape]);
       });
     }
 
     // Subwoofer status (read-only)
-    if (state.subwoofer_connected != null && subRow && subStatus) {
+    if (view.subwoofer != null && subRow && subStatus) {
       subRow.style.display = "";
-      if (state.subwoofer_connected) {
-        subStatus.textContent = "Connected";
-        subStatus.className = "status-badge badge-connected";
-      } else {
-        subStatus.textContent = "Disconnected";
-        subStatus.className = "status-badge badge-disconnected";
-      }
+      subStatus.textContent = view.subwoofer ? "Connected" : "Disconnected";
+      subStatus.className = "status-badge " + (view.subwoofer ? "badge-connected" : "badge-disconnected");
     }
 
     // Media controls visibility — show only when input is Bluetooth
-    if (mediaControls) {
-      var currentInput = state.input ? inputNormalize[state.input] || state.input : null;
-      mediaControls.style.display = currentInput === "Bluetooth" ? "" : "none";
-    }
+    if (mediaControls) mediaControls.style.display = view.mediaInput === "Bluetooth" ? "" : "none";
 
-    // Firmware info
-    if (state.firmware) {
-      updateFirmwareDisplay(state.firmware);
+    if (view.firmware) updateFirmwareDisplay(view.firmware);
+  }
+
+  // The values of the notifications that wait for the next frame
+  var queuedView = null;
+
+  // A control handler calls this before it shows the change of the user, so
+  // a report that came before the change cannot replace it in the next frame.
+  // Code that reads the shown values calls it first, so that it reads the
+  // values of the last report.
+  function showQueuedValues() {
+    var view = queuedView;
+    queuedView = null;
+    if (view) showValues(view);
+  }
+
+  // Show a state report at once. Use this for a command reply and for a
+  // change that the page makes.
+  function updateUI(state) {
+    if (!state) return;
+    // The reports that came first show first
+    showQueuedValues();
+    showStatus(state);
+    var view = { sliders: {} };
+    collectValues(view, state);
+    showValues(view);
+  }
+
+  // Show a state report from a notification. A device sends a burst of
+  // reports after a connect and during a change, so the values of all reports
+  // of one frame show together. A hidden tab shows them when it shows again.
+  function queueUpdate(state) {
+    if (!state) return;
+    showStatus(state);
+    if (!queuedView) {
+      queuedView = { sliders: {} };
+      requestAnimationFrame(showQueuedValues);
     }
+    collectValues(queuedView, state);
   }
 
   // ---------- Firmware display ----------
@@ -676,6 +722,8 @@
 
     // Track drag state so updateUI won't overwrite mid-drag
     slider.el.addEventListener("pointerdown", function () {
+      // Before `_dragging`, which refuses the value of a report
+      showQueuedValues();
       slider._dragging = true;
       slider._committed = parseInt(slider.el.value, 10);
     });
@@ -701,6 +749,8 @@
       if (!t || !t.send) return;
 
       slider._pending = true;
+      // After `_pending`, which keeps the value that the user set
+      showQueuedValues();
       t.send(key, value)
         .then(function (state) {
           slider._committed = value;
@@ -726,6 +776,7 @@
   Object.keys(toggles).forEach(function (key) {
     var toggle = toggles[key];
     toggle.el.addEventListener("click", function () {
+      showQueuedValues();
       if (key !== "power" && !devicePoweredOn) return;
       var currentValue = toggle.el.classList.contains("active");
       var newValue = !currentValue;
@@ -753,17 +804,15 @@
 
   // ---------- Input button handlers ----------
 
-  $$("[data-input]").forEach(function (btn) {
+  inputButtons.forEach(function (btn) {
     btn.addEventListener("click", function () {
+      showQueuedValues();
       if (!devicePoweredOn) return;
       var input = btn.dataset.input;
-      var prevActive = $("[data-input].active");
+      var prevActive = activeButton(inputButtons);
 
       // Optimistic update
-      $$("[data-input]").forEach(function (b) {
-        b.classList.remove("active");
-      });
-      btn.classList.add("active");
+      selectButton(inputButtons, btn);
 
       var t = getActiveTransport();
       if (!t || !t.send) return;
@@ -776,10 +825,7 @@
           trackEvent("input_select", { input: input });
         })
         .catch(function (e) {
-          $$("[data-input]").forEach(function (b) {
-            b.classList.remove("active");
-          });
-          if (prevActive) prevActive.classList.add("active");
+          selectButton(inputButtons, prevActive);
           showError("Failed to set input: " + e.message);
         });
     });
@@ -787,18 +833,16 @@
 
   // ---------- Mode button handlers ----------
 
-  $$(".btn-option[data-mode]").forEach(function (btn) {
+  modeButtons.forEach(function (btn) {
     btn.addEventListener("click", function () {
+      showQueuedValues();
       if (!devicePoweredOn) return;
       var wasActive = btn.classList.contains("active");
       var mode = wasActive ? "manual" : btn.dataset.mode;
-      var prevActive = $(".btn-option[data-mode].active");
+      var prevActive = activeButton(modeButtons);
 
       // Optimistic update
-      $$(".btn-option[data-mode]").forEach(function (b) {
-        b.classList.remove("active");
-      });
-      if (!wasActive) btn.classList.add("active");
+      selectButton(modeButtons, wasActive ? null : btn);
 
       updateSaveRowVisibility();
 
@@ -813,10 +857,7 @@
           trackEvent("mode_select", { mode: mode });
         })
         .catch(function (e) {
-          $$(".btn-option[data-mode]").forEach(function (b) {
-            b.classList.remove("active");
-          });
-          if (prevActive) prevActive.classList.add("active");
+          selectButton(modeButtons, prevActive);
           updateSaveRowVisibility();
           showError("Failed to set mode: " + e.message);
         });
@@ -825,17 +866,15 @@
 
   // ---------- Shape button handlers ----------
 
-  $$("[data-shape]").forEach(function (btn) {
+  shapeButtons.forEach(function (btn) {
     btn.addEventListener("click", function () {
+      showQueuedValues();
       if (!devicePoweredOn) return;
       var shape = btn.dataset.shape;
-      var prevActive = $("[data-shape].active");
+      var prevActive = activeButton(shapeButtons);
 
       // Optimistic update
-      $$("[data-shape]").forEach(function (b) {
-        b.classList.remove("active");
-      });
-      btn.classList.add("active");
+      selectButton(shapeButtons, btn);
 
       var t = getActiveTransport();
       if (!t || !t.send) return;
@@ -847,10 +886,7 @@
           trackEvent("shape_select", { shape: shape });
         })
         .catch(function (e) {
-          $$("[data-shape]").forEach(function (b) {
-            b.classList.remove("active");
-          });
-          if (prevActive) prevActive.classList.add("active");
+          selectButton(shapeButtons, prevActive);
           showError("Failed to set shape: " + e.message);
         });
     });
@@ -858,16 +894,9 @@
 
   // ---------- Media control handlers ----------
 
-  var mediaButtons = [
-    { id: "play-pause-btn", action: "play-pause", value: 1, label: "Play/Pause" },
-    { id: "skip-fwd-btn", action: "skip", value: 0, label: "Skip forward" },
-    { id: "skip-back-btn", action: "skip", value: 1, label: "Skip back" },
-  ];
-
   mediaButtons.forEach(function (cfg) {
-    var btn = $("#" + cfg.id);
-    if (!btn) return;
-    btn.addEventListener("click", function () {
+    if (!cfg.el) return;
+    cfg.el.addEventListener("click", function () {
       if (!devicePoweredOn) return;
       var t = getActiveTransport();
       if (!t || !t.send) return;
@@ -906,32 +935,31 @@
   var tipClose = $("#tip-tooltip-close");
   var kofiLink = $("#kofi-link");
 
-  function getTipCount() {
-    return parseInt(localStorage.getItem(TIP_ACTIONS_KEY) || "0", 10);
+  var tipActions, tipDismissed, tipClicked;
+
+  // Memory copies of the stored tip counters, so a command reads no storage
+  function loadTipCounters() {
+    tipActions = parseInt(localStorage.getItem(TIP_ACTIONS_KEY) || "0", 10);
+    tipDismissed = parseInt(localStorage.getItem(TIP_DISMISSED_KEY) || "0", 10);
+    tipClicked = !!localStorage.getItem(TIP_CLICKED_KEY);
   }
+  loadTipCounters();
 
   function trackSuccess() {
-    if (localStorage.getItem(TIP_CLICKED_KEY)) return;
-    var count = getTipCount() + 1;
-    localStorage.setItem(TIP_ACTIONS_KEY, count);
-
-    var dismissed = parseInt(localStorage.getItem(TIP_DISMISSED_KEY) || "0", 10);
-    if (dismissed === 0 && count >= FIRST_SHOW) {
-      showTip();
-    } else if (dismissed > 0 && count >= dismissed + RESHOW_GAP) {
-      showTip();
-    }
+    if (tipClicked) return;
+    tipActions += 1;
+    localStorage.setItem(TIP_ACTIONS_KEY, tipActions);
+    if (tipDismissed === 0 ? tipActions >= FIRST_SHOW : tipActions >= tipDismissed + RESHOW_GAP) showTip();
   }
 
   function tipDismissCount() {
-    var dismissed = parseInt(localStorage.getItem(TIP_DISMISSED_KEY) || "0", 10);
-    if (dismissed === 0) return 0;
-    return Math.floor((getTipCount() - FIRST_SHOW) / RESHOW_GAP) + 1;
+    if (tipDismissed === 0) return 0;
+    return Math.floor((tipActions - FIRST_SHOW) / RESHOW_GAP) + 1;
   }
 
   function showTip() {
     if (tipTooltip) tipTooltip.classList.add("visible");
-    trackEvent("tip_shown", { action_count: getTipCount(), times_dismissed: tipDismissCount() });
+    trackEvent("tip_shown", { action_count: tipActions, times_dismissed: tipDismissCount() });
   }
 
   function hideTip() {
@@ -941,17 +969,19 @@
   if (tipClose) {
     tipClose.addEventListener("click", function (e) {
       e.preventDefault();
-      trackEvent("tip_dismissed", { action_count: getTipCount(), times_dismissed: tipDismissCount() + 1 });
-      localStorage.setItem(TIP_DISMISSED_KEY, getTipCount());
+      trackEvent("tip_dismissed", { action_count: tipActions, times_dismissed: tipDismissCount() + 1 });
+      tipDismissed = tipActions;
+      localStorage.setItem(TIP_DISMISSED_KEY, tipDismissed);
       hideTip();
     });
   }
 
   if (kofiLink) {
     kofiLink.addEventListener("click", function () {
+      tipClicked = true;
       localStorage.setItem(TIP_CLICKED_KEY, "1");
       hideTip();
-      trackEvent("kofi_click", { action_count: getTipCount(), times_dismissed: tipDismissCount() });
+      trackEvent("kofi_click", { action_count: tipActions, times_dismissed: tipDismissCount() });
     });
   }
 
@@ -1002,16 +1032,22 @@
     }
   }
 
+  // Memory copy of the stored profiles text. Each caller gets its own list.
+  var profilesText = localStorage.getItem(PROFILES_KEY);
+
   function loadProfiles() {
     try {
-      return JSON.parse(localStorage.getItem(PROFILES_KEY)) || [];
+      return JSON.parse(profilesText) || [];
     } catch (e) {
       return [];
     }
   }
 
   function saveProfilesToStorage(profiles) {
-    localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles));
+    var text = JSON.stringify(profiles);
+    if (text === profilesText) return;
+    localStorage.setItem(PROFILES_KEY, text);
+    profilesText = text;
   }
 
   var _popoverOutsideClick = null;
@@ -1118,6 +1154,7 @@
     if (!profileButtonsContainer) return;
     var profiles = loadProfiles();
     profileButtonsContainer.innerHTML = "";
+    profileButtons = [];
 
     profileButtonsContainer.style.display = profiles.length ? "" : "none";
     if (profileEmpty) {
@@ -1131,8 +1168,11 @@
       var btn = document.createElement("button");
       btn.className = "btn btn-option";
       btn.textContent = p.name;
-      btn.disabled = !devicePoweredOn;
+      btn.disabled = !controlsEnabled();
       btn.addEventListener("click", function () {
+        // Before a transition, which refuses the values of a report. The
+        // default profile has the values of each report before the click.
+        showQueuedValues();
         if (activeProfileName === p.name) {
           saveActiveProfileName(null);
           if (defaultProfile && devicePoweredOn) {
@@ -1167,14 +1207,17 @@
       wrap.appendChild(btn);
       wrap.appendChild(menuBtn);
       profileButtonsContainer.appendChild(wrap);
+      profileButtons.push(btn);
     });
 
     updateSaveRowVisibility();
   }
 
   function buildProfileFromSliders() {
-    var activeModeBtn = $(".btn-option[data-mode].active");
-    var activeInputBtn = $("[data-input].active");
+    // A profile has the values of each report that came before it
+    showQueuedValues();
+    var activeModeBtn = activeButton(modeButtons);
+    var activeInputBtn = activeButton(inputButtons);
     return {
       volume: parseInt(sliders.volume.el.value, 10),
       soundMode: activeModeBtn ? activeModeBtn.dataset.mode : "manual",
@@ -1206,47 +1249,33 @@
 
     function stale() { return gen !== _profileGeneration; }
 
-    var chain = Promise.resolve();
+    // The commands of the profile, in the order of the writes
+    var actions = [];
+    if (profile.input) actions.push(["input", profile.input]);
+    actions.push(["mode", mode]);
+    if (profile.volume != null) actions.push(["volume", profile.volume]);
+    actions.push(
+      ["bass", profile.bass],
+      ["treble", profile.treble],
+      ["balance", profile.balance],
+      ["center-volume", profile.centerVolume],
+      ["rear-volume", profile.rearVolume],
+    );
 
-    if (profile.input) {
-      chain = chain.then(function () {
-        if (stale()) return;
-        return t.send("input", profile.input);
-      });
-    }
-    chain = chain.then(function () {
-      if (stale()) return;
-      return t.send("mode", mode);
-    });
+    // One step for the full list when the transport can send a list. If
+    // not, one step for each command. A newer profile stops the later steps.
+    var steps = t.sendAll
+      ? [function () { return t.sendAll(actions); }]
+      : actions.map(function (a) {
+          return function () { return t.send(a[0], a[1]); };
+        });
 
-    if (profile.volume != null) {
-      chain = chain.then(function () {
-        if (stale()) return;
-        return t.send("volume", profile.volume);
-      });
-    }
-
-    chain
-      .then(function () {
-        if (stale()) return;
-        return t.send("bass", profile.bass);
-      })
-      .then(function () {
-        if (stale()) return;
-        return t.send("treble", profile.treble);
-      })
-      .then(function () {
-        if (stale()) return;
-        return t.send("balance", profile.balance);
-      })
-      .then(function () {
-        if (stale()) return;
-        return t.send("center-volume", profile.centerVolume);
-      })
-      .then(function () {
-        if (stale()) return;
-        return t.send("rear-volume", profile.rearVolume);
-      })
+    steps
+      .reduce(function (chain, step) {
+        return chain.then(function () {
+          if (!stale()) return step();
+        });
+      }, Promise.resolve())
       .then(function () {
         if (stale()) return;
 
@@ -1257,12 +1286,12 @@
         setSlider("center-volume", profile.centerVolume);
         setSlider("rear-volume", profile.rearVolume);
 
-        $$(".btn-option[data-mode]").forEach(function (b) {
+        modeButtons.forEach(function (b) {
           b.classList.toggle("active", b.dataset.mode === mode);
         });
 
         if (profile.input) {
-          $$("[data-input]").forEach(function (b) {
+          inputButtons.forEach(function (b) {
             b.classList.toggle("active", b.dataset.input === profile.input);
           });
         }
@@ -1428,17 +1457,23 @@
 
   var COLLAPSED_KEY = "stealthtech-card-collapsed";
 
+  var collapsedState;
+
   function loadCollapsed() {
     try {
-      return JSON.parse(localStorage.getItem(COLLAPSED_KEY)) || {};
+      collapsedState = JSON.parse(localStorage.getItem(COLLAPSED_KEY)) || {};
     } catch (e) {
-      return {};
+      collapsedState = {};
     }
   }
+  loadCollapsed();
 
-  function saveCollapsed(obj) {
-    localStorage.setItem(COLLAPSED_KEY, JSON.stringify(obj));
-  }
+  // Another tab changed the storage: read the memory copies again
+  window.addEventListener("storage", function () {
+    loadTipCounters();
+    profilesText = localStorage.getItem(PROFILES_KEY);
+    loadCollapsed();
+  });
 
   function setCardCollapsed(card, collapsed, animate) {
     var body = card.querySelector(".card-body");
@@ -1457,6 +1492,7 @@
     } else {
       card.classList.remove("collapsed");
       header.setAttribute("aria-expanded", "true");
+      if (card === logCard && logStale) showLog();
       if (animate) {
         body.style.maxHeight = body.scrollHeight + "px";
         var onEnd = function () {
@@ -1472,15 +1508,14 @@
     }
 
     var id = card.dataset.cardId;
-    if (id) {
-      var state = loadCollapsed();
-      state[id] = collapsed;
-      saveCollapsed(state);
+    if (id && collapsedState[id] !== collapsed) {
+      collapsedState[id] = collapsed;
+      localStorage.setItem(COLLAPSED_KEY, JSON.stringify(collapsedState));
     }
   }
 
   function initCollapse() {
-    var state = loadCollapsed();
+    var state = Object.assign({}, collapsedState);
 
     // Default log card to collapsed if user hasn't explicitly toggled it
     if (!state.hasOwnProperty("log")) {
@@ -1593,6 +1628,33 @@
     var offsetY = 0;
     var dragStarted = false;
     var DEAD_ZONE = 5;
+    var slots = null;
+
+    // The rectangles of the other cards and of main. A drag measures them one
+    // time, and again after a scroll, not on each pointer move.
+    function measureSlots() {
+      var cards = [];
+      $$("[data-card-id]").forEach(function (c) {
+        if (c === dragging || c.dataset.pinned === "true" || c.style.display === "none") return;
+        var cr = c.getBoundingClientRect();
+        cards.push({ el: c, top: cr.top, mid: cr.top + cr.height / 2, bottom: cr.bottom });
+      });
+      var mainR = main.getBoundingClientRect();
+      slots = { cards: cards, left: mainR.left, width: mainR.width };
+    }
+
+    // The first card with its middle below the pointer, or null for the end
+    function slotAt(y) {
+      if (!slots) measureSlots();
+      for (var i = 0; i < slots.cards.length; i++) {
+        if (y < slots.cards[i].mid) return slots.cards[i];
+      }
+      return null;
+    }
+
+    function forgetSlots() {
+      slots = null;
+    }
 
     main.addEventListener("pointerdown", function (e) {
       var handle = e.target.closest(".drag-handle");
@@ -1637,39 +1699,14 @@
         dragging.style.left = ev.clientX - offsetX + "px";
         dragging.style.top = ev.clientY - offsetY + "px";
 
-        // Calculate drop position
-        var cards = [];
-        $$("[data-card-id]").forEach(function (c) {
-          if (c === dragging || c.dataset.pinned === "true") return;
-          if (c.style.display === "none") return;
-          var cr = c.getBoundingClientRect();
-          cards.push({ el: c, mid: cr.top + cr.height / 2 });
-        });
-
-        // Also include placeholder in positioning
-        var insertBefore = null;
-        for (var i = 0; i < cards.length; i++) {
-          if (ev.clientY < cards[i].mid) {
-            insertBefore = cards[i].el;
-            break;
-          }
-        }
-
-        // Show drop indicator
-        if (insertBefore) {
-          var ir = insertBefore.getBoundingClientRect();
-          var mainR = main.getBoundingClientRect();
+        // Show the drop indicator above the slot, or below the last card
+        var slot = slotAt(ev.clientY);
+        var last = slots.cards[slots.cards.length - 1];
+        if (slot || last) {
           dropIndicator.style.display = "block";
-          dropIndicator.style.top = ir.top - 2 + "px";
-          dropIndicator.style.left = mainR.left + "px";
-          dropIndicator.style.width = mainR.width + "px";
-        } else if (cards.length > 0) {
-          var last = cards[cards.length - 1].el.getBoundingClientRect();
-          var mainR2 = main.getBoundingClientRect();
-          dropIndicator.style.display = "block";
-          dropIndicator.style.top = last.bottom + 2 + "px";
-          dropIndicator.style.left = mainR2.left + "px";
-          dropIndicator.style.width = mainR2.width + "px";
+          dropIndicator.style.top = (slot ? slot.top - 2 : last.bottom + 2) + "px";
+          dropIndicator.style.left = slots.left + "px";
+          dropIndicator.style.width = slots.width + "px";
         }
       };
 
@@ -1679,25 +1716,11 @@
         handle.removeEventListener("pointermove", onMove);
         handle.removeEventListener("pointerup", onUp);
         handle.removeEventListener("pointercancel", onUp);
+        window.removeEventListener("scroll", forgetSlots, true);
 
         if (dragStarted) {
           // Find drop target
-          var cards = [];
-          $$("[data-card-id]").forEach(function (c) {
-            if (c === dragging || c.dataset.pinned === "true") return;
-            if (c.style.display === "none" && c !== dragging) return;
-            var cr = c.getBoundingClientRect();
-            cards.push({ el: c, mid: cr.top + cr.height / 2 });
-          });
-
-          var insertBefore = null;
-          var lastPointerY = parseInt(dragging.style.top, 10) + offsetY;
-          for (var i = 0; i < cards.length; i++) {
-            if (lastPointerY < cards[i].mid) {
-              insertBefore = cards[i].el;
-              break;
-            }
-          }
+          var slot = slotAt(parseInt(dragging.style.top, 10) + offsetY);
 
           // Remove placeholder
           if (placeholder && placeholder.parentNode) {
@@ -1713,8 +1736,8 @@
           dragging.style.position = "";
 
           // Insert at new position
-          if (insertBefore) {
-            main.insertBefore(dragging, insertBefore);
+          if (slot) {
+            main.insertBefore(dragging, slot.el);
           } else {
             main.appendChild(dragging);
           }
@@ -1726,11 +1749,13 @@
         placeholder = null;
         dragging = null;
         dragStarted = false;
+        slots = null;
       };
 
       handle.addEventListener("pointermove", onMove);
       handle.addEventListener("pointerup", onUp);
       handle.addEventListener("pointercancel", onUp);
+      window.addEventListener("scroll", forgetSlots, true);
     });
   }
 
@@ -1750,6 +1775,7 @@
   function resetLayout() {
     localStorage.removeItem(COLLAPSED_KEY);
     localStorage.removeItem(ORDER_KEY);
+    collapsedState = {};
     applyOrder(DEFAULT_ORDER);
     $$("[data-card-id]").forEach(function (card) {
       var collapse = card.dataset.cardId === "log";
@@ -1900,6 +1926,7 @@
       return activeMode;
     },
     updateUI: updateUI,
+    queueUpdate: queueUpdate,
     addLogEntry: addLogEntry,
     showError: showError,
     escapeHtml: escapeHtml,
@@ -1911,26 +1938,24 @@
       localStorage.removeItem(TIP_ACTIONS_KEY);
       localStorage.removeItem(TIP_DISMISSED_KEY);
       localStorage.removeItem(TIP_CLICKED_KEY);
+      loadTipCounters();
       hideTip();
     },
     forgetDevices: function () {
       localStorage.removeItem("stealthtech-last-device");
       localStorage.removeItem("stealthtech-last-bt-device");
-      var sd = $("#server-saved-device");
-      var bd = $("#bt-saved-device");
-      var sod = $("#server-scan-divider");
-      var bod = $("#bt-scan-divider");
-      var sc = $("#server-connection-controls");
-      var bc = $("#connection-controls");
-      if (sd) { sd.style.display = "none"; sd.innerHTML = ""; }
-      if (bd) { bd.style.display = "none"; bd.innerHTML = ""; }
-      if (sod) sod.style.display = "none";
-      if (bod) bod.style.display = "none";
-      if (sc) sc.classList.remove("slim");
-      if (bc) bc.classList.remove("slim");
+      savedDeviceRows.forEach(function (row) {
+        if (row) { row.style.display = "none"; row.innerHTML = ""; }
+      });
+      scanDividers.forEach(function (el) {
+        if (el) el.style.display = "none";
+      });
+      if (srvConnectionControls) srvConnectionControls.classList.remove("slim");
+      if (btConnectionControls) btConnectionControls.classList.remove("slim");
     },
     clearProfiles: function () {
       localStorage.removeItem(PROFILES_KEY);
+      profilesText = null;
       saveActiveProfileName(null);
       renderProfiles();
       updateSaveRowVisibility();

@@ -10,14 +10,38 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
 
 permissions:
   contents: write
 
 jobs:
+  # The WASM package is the same for each platform. Build it one time.
+  wasm:
+    name: Build WASM
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Build WASM and embed
+        uses: ./.github/actions/build-wasm
+
+      - name: Upload WASM package
+        uses: actions/upload-artifact@v7
+        with:
+          name: wasm-pkg
+          path: rust/cli/src/serve/static/pkg/
+          if-no-files-found: error
+
   build:
     name: Build (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
+    needs: wasm
     strategy:
       fail-fast: false
       matrix:
@@ -26,50 +50,60 @@ jobs:
             runner: ubuntu-latest
             archive: tar.gz
           - target: x86_64-apple-darwin
-            runner: macos-13
+            runner: macos-latest
             archive: tar.gz
           - target: aarch64-apple-darwin
-            runner: macos-14
+            runner: macos-latest
             archive: tar.gz
           - target: x86_64-pc-windows-msvc
             runner: windows-latest
             archive: zip
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
       - name: Cache cargo registry and build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-release-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ matrix.target }}-release-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-release-
+            ${{ matrix.target }}-release-
 
       - name: Install Linux BLE dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libbluetooth-dev libdbus-1-dev pkg-config
 
+      # The CLI embeds the static directory at compile time, so the WASM
+      # package must be there before the build.
+      - name: Download WASM package
+        uses: actions/download-artifact@v8
+        with:
+          name: wasm-pkg
+          path: rust/cli/src/serve/static/pkg
+
       - name: Build release binary
-        run: cargo build --release -p stealthtech-tools
+        run: cargo build --release -p stealthtech-tools --target ${{ matrix.target }}
 
       - name: Package archive (unix)
         if: matrix.archive == 'tar.gz'
-        run: tar czf stealthtech-${{ matrix.target }}.tar.gz -C target/release stealthtech
+        run: tar czf stealthtech-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release stealthtech
 
       - name: Package archive (windows)
         if: matrix.archive == 'zip'
         shell: pwsh
-        run: Compress-Archive -Path target/release/stealthtech.exe -DestinationPath stealthtech-${{ matrix.target }}.zip
+        run: Compress-Archive -Path target/${{ matrix.target }}/release/stealthtech.exe -DestinationPath stealthtech-${{ matrix.target }}.zip
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: stealthtech-${{ matrix.target }}
           path: stealthtech-${{ matrix.target }}.${{ matrix.archive }}
@@ -79,11 +113,13 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
+      # The pattern keeps the WASM package out of the release assets.
+      - name: Download the binary archives
+        uses: actions/download-artifact@v8
         with:
+          pattern: stealthtech-*
           path: artifacts
           merge-multiple: true
 

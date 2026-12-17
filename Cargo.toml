@@ -1,5 +1,5 @@
 [workspace]
-resolver = "2"
+resolver = "3"
 members = [
     "rust/protocol",
     "rust/core",
@@ -15,13 +15,13 @@ default-members = [
 
 [workspace.package]
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 authors = ["StealthTech Open Source Contributors"]
 license = "MIT"
 repository = "https://github.com/jackspirou/libstealthtech"
 keywords = ["bluetooth", "ble", "lovesac", "stealthtech", "audio"]
 categories = ["hardware-support", "api-bindings"]
-rust-version = "1.75"
+rust-version = "1.100"
 
 [workspace.dependencies]
 # Internal crates
@@ -29,10 +29,10 @@ libstealthtech-protocol = { path = "rust/protocol" }
 libstealthtech-core = { path = "rust/core" }
 
 # Cross-platform BLE
-btleplug = "0.11"
+btleplug = "0.13"
 
 # Async runtime
-tokio = { version = "1", features = ["full"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 futures = "0.3"
 
 # Serialization
@@ -53,25 +53,26 @@ clap = { version = "4", features = ["derive"] }
 # Hex encoding for BLE payloads
 hex = "0.4"
 
+# Build hash of the exported site (rust-embed has the same crate)
+sha2 = "0.11"
+
 # UUID handling
-uuid = { version = "1", features = ["v4", "serde"] }
+uuid = { version = "1", features = ["serde"] }
 
 # Time
 chrono = { version = "0.4", features = ["serde"] }
 
 # Web server (CLI serve subcommand)
 axum = { version = "0.8", features = ["ws"] }
-tower-http = { version = "0.6", features = ["cors"] }
 rust-embed = { version = "8", features = ["debug-embed"] }
 mime_guess = "2"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 
 # Native bindings (bridge crate)
-uniffi = { version = "0.29", features = ["tokio"] }
+uniffi = { version = "0.33", features = ["tokio"] }
 
 # WASM bindings
 wasm-bindgen = "0.2"
-serde-wasm-bindgen = "0.6"
 
 [profile.dev]
 opt-level = 0
@@ -79,4 +80,10 @@ opt-level = 0
 [profile.release]
 opt-level = 3
 lto = true
+codegen-units = 1
 strip = "debuginfo"
+
+# The WASM module is a download, so its build optimizes for size.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"

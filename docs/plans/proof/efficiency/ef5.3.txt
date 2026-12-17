@@ -1,0 +1,67 @@
+EF5.3  Log entries in memory while the log card is closed
+========================================================
+
+Date: 2026-12-17. Work commit: 762afef. Old code: a883d76 (the log code did not
+change in EF5.2).
+Tool: chrome-devtools CLI 1.9.0, page of `stealthtech serve` on a local
+port, probe as in ef5.2.txt. No device was in use.
+
+Design
+------
+
+addLogEntry() keeps each entry (arrival time and message) in an array with
+a limit of 200. While the log card is closed, it makes no node and no time
+text. When the card opens, setCardCollapsed() calls showLog(), which makes
+the list from the entries in memory. While the card is open, each entry adds
+one node, as before. One Intl.DateTimeFormat object formats all times. The
+Clear button empties the array and the list.
+
+Probe
+-----
+
+The probe counts the calls of document.createElement and of
+Date.prototype.toLocaleTimeString (each call makes a new formatter).
+
+| Case                                  | Before                      | After                       |
+|---------------------------------------|-----------------------------|-----------------------------|
+| Page load, card closed                | 1 node ("[WS] Connected")   | 0 nodes                     |
+| 50 entries, card closed               | 51 nodes, 50 elements made, | 0 nodes, 0 elements made,   |
+|                                       | 50 formatter calls          | 0 formatter calls           |
+| Card opened                           | 51 nodes, first "[WS]       | 51 nodes, first "[WS]       |
+|                                       | Connected", last "Entry 50" | Connected", last "Entry 50" |
+| 10 entries, card open                 | 61 nodes, 10 elements made, | 61 nodes, 10 elements made, |
+|                                       | view at the end             | view at the end             |
+| 300 entries, card open                | 200 nodes, "Entry 101" to   | 200 nodes, "Entry 101" to   |
+|                                       | "Entry 300"                 | "Entry 300"                 |
+| 300 more entries, card closed         | 300 elements made           | 0 elements made             |
+| Card opened again                     | 200 nodes, "Entry 401" to   | 200 nodes, "Entry 401" to   |
+|                                       | "Entry 600", view at end    | "Entry 600", view at end    |
+| Message `<b>bold</b> & "q"`           | shown as text               | shown as text               |
+| Clear, card open                      | 0 nodes, empty text shown   | 0 nodes, empty text shown   |
+| Entry after Clear                     | 1 node                      | 1 node                      |
+| Clear and 2 entries, card closed      | 2 nodes after the open      | 2 nodes after the open      |
+| Clear, close, open                    | 0 nodes, empty text shown   | 0 nodes, empty text shown   |
+| Time text pattern h:mm:ss AM.mmm      | yes                         | yes                         |
+
+The time text of the one formatter is equal to the text of
+toLocaleTimeString("en-US", {hour12: true}) for 4 dates (midnight, noon,
+23:59:59, 09:05:30). Sample: "12:03:07 AM". Page errors: 0 before, 0 after.
+
+Checks
+------
+
+- `node --check` for shared.js: no error.
+- `make ci`: exit 0, 102 tests passed.
+- shared.js: 1,963 lines.
+
+Behavior changes
+----------------
+
+- While the log card is closed, its list in the page does not change. The
+  card shows the entries when it opens. The time of an entry is its arrival
+  time, as before.
+
+UNVERIFIED
+----------
+
+- Browsers other than Chrome.

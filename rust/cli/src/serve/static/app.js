@@ -79,6 +79,16 @@
         return apiPost(endpoint, { value: value });
     }
 
+    // One request for a list of [action, value] pairs. The server applies
+    // them in order.
+    function sendAll(actions) {
+        return apiPost("/api/actions", {
+            actions: actions.map(function (a) {
+                return { action: a[0], value: a[1] };
+            }),
+        });
+    }
+
     // ---------- Connection state ----------
 
     var connected = false;
@@ -170,16 +180,8 @@
         var lastDevice = getLastDevice();
         if (!lastDevice) return;
 
-        setServerConnecting("Reconnecting to " + (lastDevice.name || lastDevice.address) + "...");
-
-        try {
-            await apiGet("/api/devices");
-            await connectToDevice(lastDevice.address);
-        } catch (e) {
-            ST.showError("Reconnect failed: " + e.message);
-            setServerDisconnected();
-            showReconnectOption();
-        }
+        // The server finds the device by address, so no scan is necessary.
+        await connectToDevice(lastDevice.address, "Reconnecting to " + (lastDevice.name || lastDevice.address) + "...");
     }
 
     // ---------- Scan ----------
@@ -234,8 +236,10 @@
 
     // ---------- Connect / Disconnect ----------
 
-    async function connectToDevice(address) {
-        setServerConnecting("Connecting...");
+    // Shows `message` during the connect, or "Connecting..." with no message.
+    // An error shows here, so the returned promise does not reject.
+    async function connectToDevice(address, message) {
+        setServerConnecting(message);
 
         try {
             var state = await apiPost("/api/connect", { address: address });
@@ -288,12 +292,14 @@
         };
 
         wsConnection.onmessage = function (event) {
+            // The log and the controls belong to the active transport
+            if (!ST.isActiveTransport("server")) return;
             try {
                 var data = JSON.parse(event.data);
-                if (data.state && ST.isActiveTransport("server")) {
+                if (data.state) {
                     var wasConnected = connected;
                     connected = data.state.connected != null ? !!data.state.connected : connected;
-                    ST.updateUI(data.state);
+                    ST.queueUpdate(data.state);
                     if (wasConnected && !connected) {
                         showReconnectOption();
                     }
@@ -335,5 +341,6 @@
         isConnected: isConnected,
         disconnect: disconnect,
         send: send,
+        sendAll: sendAll,
     });
 })();

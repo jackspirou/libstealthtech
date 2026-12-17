@@ -3,19 +3,28 @@
 use std::time::Duration;
 
 use axum::extract::State;
+use axum::extract::ws::Utf8Bytes;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use btleplug::api::ValueNotification;
+use futures::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
 
+use libstealthtech_core::DeviceState;
+use libstealthtech_core::ble::scanner::DiscoveredDevice;
 use libstealthtech_core::device::StealthTechDevice;
 use libstealthtech_core::protocol::characteristics::{
     LATEST_DSP_VERSION, LATEST_EQ_VERSION, LATEST_MCU_VERSION,
 };
-use libstealthtech_core::protocol::commands::{ConfigShape, Input, SoundMode};
+use libstealthtech_core::protocol::commands::{
+    ActionValue, Command, ConfigShape, Input, Response, SoundMode,
+};
+use uuid::Uuid;
 
-use super::state::AppState;
+use super::state::{AppState, DeviceView};
 
 // ============================================================================
 // Response types
@@ -62,8 +71,15 @@ struct FirmwareStatusResponse {
 
 impl DeviceStateResponse {
     fn from_device(device: &StealthTechDevice) -> Self {
-        let state = device.state();
+        Self::connected(device.name(), device.address(), &device.state())
+    }
 
+    fn from_view(view: &DeviceView) -> Self {
+        Self::connected(view.name.as_deref(), &view.address, &view.state.snapshot())
+    }
+
+    /// The response for a connected device with this name, address, and state.
+    fn connected(name: Option<&str>, address: &str, state: &DeviceState) -> Self {
         let firmware = if state.mcu_version.is_some()
             || state.dsp_version.is_some()
             || state.eq_version.is_some()
@@ -96,8 +112,8 @@ impl DeviceStateResponse {
 
         Self {
             connected: true,
-            name: device.name().map(String::from),
-            address: Some(device.address().to_string()),
+            name: name.map(String::from),
+            address: Some(address.to_string()),
             volume: state.volume,
             bass: state.bass,
             treble: state.treble,
@@ -136,6 +152,96 @@ impl DeviceStateResponse {
             firmware: None,
         }
     }
+}
+
+/// The WebSocket message for one BLE notification.
+#[derive(Serialize)]
+struct NotificationMessage {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    uuid: Uuid,
+    hex: String,
+    decoded: String,
+    state: DeviceStateResponse,
+}
+
+/// Build the WebSocket message for one BLE notification.
+fn notification_message(
+    uuid: Uuid,
+    value: &[u8],
+    response: &Response,
+    state: DeviceStateResponse,
+) -> serde_json::Result<String> {
+    serde_json::to_string(&NotificationMessage {
+        kind: "notification",
+        uuid,
+        hex: hex::encode(value),
+        decoded: response.to_string(),
+        state,
+    })
+}
+
+/// Apply one BLE notification to the device state, then send it to the
+/// WebSocket clients.
+///
+/// With no client, the message is not built, but the state stays current.
+/// Each client gets the same buffer, so the message is serialized one time.
+fn handle_notification(
+    tx: &broadcast::Sender<Utf8Bytes>,
+    view: &DeviceView,
+    notification: &ValueNotification,
+) {
+    let response = Response::decode(notification.uuid, &notification.value);
+    view.state.apply_response(&response);
+
+    if tx.receiver_count() == 0 {
+        return;
+    }
+    let state = DeviceStateResponse::from_view(view);
+    match notification_message(notification.uuid, &notification.value, &response, state) {
+        // An error means that each client went away after the check above.
+        Ok(text) => drop(tx.send(text.into())),
+        Err(e) => tracing::warn!(error = %e, "Failed to build the notification message"),
+    }
+}
+
+/// Handle each notification of the connected device until its session ends.
+async fn forward_notifications(
+    mut stream: impl Stream<Item = ValueNotification> + Unpin,
+    tx: broadcast::Sender<Utf8Bytes>,
+    view: DeviceView,
+) {
+    while let Some(notification) = stream.next().await {
+        handle_notification(&tx, &view, &notification);
+    }
+}
+
+/// Whether the device has answered the state and version requests in full.
+///
+/// The connect handler replies when this is true, or at its time limit. The
+/// fields are the fields of the connect response that the device reports:
+/// the status notifications and the three firmware versions in
+/// `docs/protocol-mapping.md`.
+///
+/// The rule is strict. A device in standby or in Manual sound mode does not
+/// report each field, so the handler then waits for the full time limit.
+fn burst_complete(state: &DeviceState) -> bool {
+    state.volume.is_some()
+        && state.bass.is_some()
+        && state.treble.is_some()
+        && state.center_volume.is_some()
+        && state.rear_channel_volume.is_some()
+        && state.balance.is_some()
+        && state.mute.is_some()
+        && state.power.is_some()
+        && state.quiet_couch.is_some()
+        && state.subwoofer_connected.is_some()
+        && state.config_shape.is_some()
+        && state.input.is_some()
+        && state.sound_mode.is_some()
+        && state.mcu_version.is_some()
+        && state.dsp_version.is_some()
+        && state.eq_version.is_some()
 }
 
 /// JSON payload for discovered BLE devices.
@@ -180,6 +286,39 @@ struct ShapeRequest {
     value: String,
 }
 
+/// A list of control actions for one request.
+#[derive(Deserialize)]
+struct ActionsRequest {
+    actions: Vec<ActionRequest>,
+}
+
+/// One control action: an action name of [`Command::from_action`] and its
+/// value.
+#[derive(Deserialize)]
+struct ActionRequest {
+    action: String,
+    value: ActionValueRequest,
+}
+
+/// The JSON value of an action: a number, `true` or `false`, or a name.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ActionValueRequest {
+    Level(u8),
+    Switch(bool),
+    Name(String),
+}
+
+impl ActionValueRequest {
+    fn as_action_value(&self) -> ActionValue<'_> {
+        match self {
+            Self::Level(level) => ActionValue::Level(*level),
+            Self::Switch(on) => ActionValue::Switch(*on),
+            Self::Name(name) => ActionValue::Name(name),
+        }
+    }
+}
+
 // ============================================================================
 // Routes
 // ============================================================================
@@ -205,6 +344,7 @@ pub fn routes() -> Router<AppState> {
         .route("/config-shape", post(set_config_shape))
         .route("/play-pause", post(set_play_pause))
         .route("/skip", post(set_skip))
+        .route("/actions", post(apply_actions))
 }
 
 // ============================================================================
@@ -212,12 +352,13 @@ pub fn routes() -> Router<AppState> {
 // ============================================================================
 
 /// GET /api/state -- return the current device state as JSON.
+///
+/// The reply does not wait for a BLE operation or for a connect.
 async fn get_state(State(state): State<AppState>) -> impl IntoResponse {
-    let device_guard = state.device.lock().await;
-    match device_guard.as_ref() {
-        Some(device) => Json(DeviceStateResponse::from_device(device)).into_response(),
-        None => Json(DeviceStateResponse::disconnected()).into_response(),
-    }
+    Json(match state.view() {
+        Some(view) => DeviceStateResponse::from_view(&view),
+        None => DeviceStateResponse::disconnected(),
+    })
 }
 
 /// GET /api/devices -- scan for nearby StealthTech devices.
@@ -248,28 +389,85 @@ async fn scan_devices(State(state): State<AppState>) -> impl IntoResponse {
     }
 }
 
+/// Time limit of the search for a device that is not in the scan results.
+///
+/// The search stops when the device shows, so the limit costs time only when
+/// the device is absent. A measured center channel took from 2.4 s to 18.8 s
+/// to show, and it showed in 16 of 16 searches with a 20 s limit.
+const CONNECT_SEARCH_LIMIT: Duration = Duration::from_secs(20);
+
+/// Take the device with `address` for a connect.
+///
+/// The scan results have the device when the page scanned first. They do not
+/// have it for a reconnect, because a connect removes its entry. In that case
+/// a search on the same adapter finds the device and stops when the device
+/// shows, so the page does not need a full scan first.
+async fn take_discovered(
+    state: &AppState,
+    address: &str,
+) -> anyhow::Result<Option<DiscoveredDevice>> {
+    {
+        let mut cached = state.scanned_devices.lock().await;
+        if let Some(index) = cached
+            .iter()
+            .position(|d| d.address.eq_ignore_ascii_case(address))
+        {
+            return Ok(Some(cached.remove(index)));
+        }
+        // `scan_devices` locks the scanner before the scan results. Release
+        // the scan results here before the scanner lock, so that the two
+        // handlers cannot wait for each other.
+    }
+
+    let scanner = state.scanner.lock().await;
+    scanner
+        .find_stealthtech_by_address(address, CONNECT_SEARCH_LIMIT)
+        .await
+}
+
 /// POST /api/connect -- connect to a device by BLE address.
+///
+/// A connect to the device of the current session replies with that session.
+/// Each other connect ends the current session first, so a connect that
+/// fails leaves no device connected.
 async fn connect_device(
     State(state): State<AppState>,
     Json(payload): Json<ConnectRequest>,
 ) -> impl IntoResponse {
-    // Look up peripheral from cached scan results (avoids a second scan
-    // that would create new Peripheral objects without CoreBluetooth context).
-    let mut cached = state.scanned_devices.lock().await;
-    let idx = cached
-        .iter()
-        .position(|d| d.address.to_lowercase() == payload.address.to_lowercase());
-    let discovered = match idx {
-        Some(i) => cached.remove(i),
-        None => {
+    // One connect or disconnect sequence at a time. A disconnect or a second
+    // connect waits for this sequence, which includes the search of at most
+    // `CONNECT_SEARCH_LIMIT`.
+    let mut session = state.session().await;
+
+    if let Some(device) = session.device()
+        && device.address().eq_ignore_ascii_case(&payload.address)
+        && device.is_connected().await
+    {
+        return Json(DeviceStateResponse::from_device(device)).into_response();
+    }
+
+    // End the session before the search. The handles of one device share
+    // its link, so a later disconnect of the old handle would also end the
+    // new session.
+    session.end().await;
+
+    let discovered = match take_discovered(&state, &payload.address).await {
+        Ok(Some(discovered)) => discovered,
+        Ok(None) => {
             return (
                 StatusCode::NOT_FOUND,
-                Json(serde_json::json!({ "error": "Device not found in scan results. Please scan again." })),
+                Json(serde_json::json!({ "error": "Device not found. Make sure that it is on and in range, then try again." })),
+            )
+                .into_response();
+        }
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": format!("{}", e) })),
             )
                 .into_response();
         }
     };
-    drop(cached);
 
     let mut device = match StealthTechDevice::connect(discovered).await {
         Ok(d) => d,
@@ -288,15 +486,13 @@ async fn connect_device(
         }
     };
 
-    // Start notifications, request device state, collect initial burst, then
-    // spawn a background task to keep state in sync and forward to WebSocket.
-    match device.start_notifications().await {
-        Ok(stream) => {
-            use futures::StreamExt;
-            use libstealthtech_core::protocol::commands::Response;
-
+    // Start notifications, request the device state, and collect the first
+    // answers. The session then keeps the state current and forwards each
+    // notification to the WebSocket clients.
+    let view = DeviceView::of(&device);
+    let forwarder = match device.start_notifications().await {
+        Ok(mut stream) => {
             let tx = state.notifications_tx.clone();
-            let mut stream = stream;
 
             // Request a full state dump and firmware version from the device
             if let Err(e) = device.request_state().await {
@@ -306,71 +502,33 @@ async fn connect_device(
                 tracing::warn!(error = %e, "Failed to request firmware version");
             }
 
-            // Collect the notification burst (individual field updates) for up to 500ms
+            // Collect the notification burst (individual field updates) until
+            // the state is complete, for 500 ms at most.
             let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
-            while let Ok(Some(notification)) =
-                tokio::time::timeout_at(deadline, stream.next()).await
+            while !burst_complete(&view.state.snapshot())
+                && let Ok(Some(notification)) =
+                    tokio::time::timeout_at(deadline, stream.next()).await
             {
-                let response = Response::decode(notification.uuid, &notification.value);
-                device.state_mut().apply_response(&response);
-                let device_state = DeviceStateResponse::from_device(&device);
-                let msg = serde_json::json!({
-                    "type": "notification",
-                    "uuid": notification.uuid.to_string(),
-                    "hex": hex::encode(&notification.value),
-                    "decoded": format!("{}", response),
-                    "state": device_state,
-                });
-                let _ = tx.send(msg.to_string());
+                handle_notification(&tx, &view, &notification);
             }
 
-            // Spawn ongoing forwarding task that also keeps device state in sync
-            let device_arc = state.device.clone();
-            tokio::spawn(async move {
-                while let Some(notification) = stream.next().await {
-                    let response = Response::decode(notification.uuid, &notification.value);
-                    // Update device state and build the response inside the lock
-                    let device_state = {
-                        let mut guard = device_arc.lock().await;
-                        if let Some(ref mut dev) = *guard {
-                            dev.state_mut().apply_response(&response);
-                            Some(DeviceStateResponse::from_device(dev))
-                        } else {
-                            None
-                        }
-                    };
-                    let msg = serde_json::json!({
-                        "type": "notification",
-                        "uuid": notification.uuid.to_string(),
-                        "hex": hex::encode(&notification.value),
-                        "decoded": format!("{}", response),
-                        "state": device_state,
-                    });
-                    let _ = tx.send(msg.to_string());
-                }
-            });
+            Some(forward_notifications(stream, tx, view.clone()))
         }
         Err(e) => {
             tracing::warn!(error = %e, "Failed to start notifications");
+            None
         }
-    }
+    };
 
-    let response = DeviceStateResponse::from_device(&device);
-    let mut device_guard = state.device.lock().await;
-    *device_guard = Some(device);
+    let response = DeviceStateResponse::from_view(&view);
+    session.start(device, forwarder).await;
 
     Json(response).into_response()
 }
 
 /// POST /api/disconnect -- disconnect from the current device.
 async fn disconnect_device(State(state): State<AppState>) -> impl IntoResponse {
-    let mut device_guard = state.device.lock().await;
-    if let Some(ref mut device) = *device_guard {
-        if let Err(e) = device.disconnect().await {
-            tracing::warn!(error = %e, "Error during disconnect");
-        }
-    }
-    *device_guard = None;
+    state.session().await.end().await;
     Json(DeviceStateResponse::disconnected()).into_response()
 }
 
@@ -379,8 +537,8 @@ async fn set_volume(
     State(state): State<AppState>,
     Json(payload): Json<ValueU8Request>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_volume(payload.value).await })
+    with_device(&state, async |device| {
+        device.set_volume(payload.value).await
     })
     .await
 }
@@ -390,10 +548,7 @@ async fn set_bass(
     State(state): State<AppState>,
     Json(payload): Json<ValueU8Request>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_bass(payload.value).await })
-    })
-    .await
+    with_device(&state, async |device| device.set_bass(payload.value).await).await
 }
 
 /// POST /api/treble -- set treble level (0-20).
@@ -401,8 +556,8 @@ async fn set_treble(
     State(state): State<AppState>,
     Json(payload): Json<ValueU8Request>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_treble(payload.value).await })
+    with_device(&state, async |device| {
+        device.set_treble(payload.value).await
     })
     .await
 }
@@ -412,10 +567,7 @@ async fn set_mute(
     State(state): State<AppState>,
     Json(payload): Json<ValueBoolRequest>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_mute(payload.value).await })
-    })
-    .await
+    with_device(&state, async |device| device.set_mute(payload.value).await).await
 }
 
 /// POST /api/input -- set input source (hdmi/bluetooth/aux/optical).
@@ -423,24 +575,11 @@ async fn set_input(
     State(state): State<AppState>,
     Json(payload): Json<InputRequest>,
 ) -> impl IntoResponse {
-    let input = match payload.value.to_lowercase().as_str() {
-        "hdmi" | "hdmi_arc" | "hdmiarc" | "hdmi arc" => Input::HdmiArc,
-        "bluetooth" | "bt" => Input::Bluetooth,
-        "aux" | "auxiliary" => Input::Aux,
-        "optical" | "toslink" => Input::Optical,
-        other => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Unknown input: {}", other) })),
-            )
-                .into_response();
-        }
+    let Ok(input) = payload.value.parse::<Input>() else {
+        return unknown_name("input", &payload.value);
     };
 
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_input(input).await })
-    })
-    .await
+    with_device(&state, async |device| device.set_input(input).await).await
 }
 
 /// POST /api/mode -- set sound mode (movies/music/tv/news/manual).
@@ -448,25 +587,11 @@ async fn set_mode(
     State(state): State<AppState>,
     Json(payload): Json<ModeRequest>,
 ) -> impl IntoResponse {
-    let mode = match payload.value.to_lowercase().as_str() {
-        "movies" | "movie" => SoundMode::Movies,
-        "music" => SoundMode::Music,
-        "tv" | "television" => SoundMode::Tv,
-        "news" | "dialog" => SoundMode::News,
-        "manual" => SoundMode::Manual,
-        other => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Unknown mode: {}", other) })),
-            )
-                .into_response();
-        }
+    let Ok(mode) = payload.value.parse::<SoundMode>() else {
+        return unknown_name("mode", &payload.value);
     };
 
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_sound_mode(mode).await })
-    })
-    .await
+    with_device(&state, async |device| device.set_sound_mode(mode).await).await
 }
 
 /// POST /api/power -- power on or standby.
@@ -474,10 +599,7 @@ async fn set_power(
     State(state): State<AppState>,
     Json(payload): Json<ValueBoolRequest>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_power(payload.value).await })
-    })
-    .await
+    with_device(&state, async |device| device.set_power(payload.value).await).await
 }
 
 /// POST /api/quiet-couch -- toggle Quiet Couch Mode.
@@ -485,8 +607,8 @@ async fn set_quiet_couch(
     State(state): State<AppState>,
     Json(payload): Json<ValueBoolRequest>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_quiet_couch(payload.value).await })
+    with_device(&state, async |device| {
+        device.set_quiet_couch(payload.value).await
     })
     .await
 }
@@ -496,8 +618,8 @@ async fn set_center_volume(
     State(state): State<AppState>,
     Json(payload): Json<ValueU8Request>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_center_volume(payload.value).await })
+    with_device(&state, async |device| {
+        device.set_center_volume(payload.value).await
     })
     .await
 }
@@ -507,8 +629,8 @@ async fn set_rear_volume(
     State(state): State<AppState>,
     Json(payload): Json<ValueU8Request>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_rear_channel_volume(payload.value).await })
+    with_device(&state, async |device| {
+        device.set_rear_channel_volume(payload.value).await
     })
     .await
 }
@@ -518,8 +640,8 @@ async fn set_balance(
     State(state): State<AppState>,
     Json(payload): Json<ValueU8Request>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_balance(payload.value).await })
+    with_device(&state, async |device| {
+        device.set_balance(payload.value).await
     })
     .await
 }
@@ -529,24 +651,11 @@ async fn set_config_shape(
     State(state): State<AppState>,
     Json(payload): Json<ShapeRequest>,
 ) -> impl IntoResponse {
-    let shape = match payload.value.to_lowercase().as_str() {
-        "straight" => ConfigShape::Straight,
-        "lshape" | "l-shape" => ConfigShape::LShape,
-        "ushape" | "u-shape" => ConfigShape::UShape,
-        "pit" => ConfigShape::Pit,
-        other => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Unknown shape: {}", other) })),
-            )
-                .into_response();
-        }
+    let Ok(shape) = payload.value.parse::<ConfigShape>() else {
+        return unknown_name("shape", &payload.value);
     };
 
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_config_shape(shape).await })
-    })
-    .await
+    with_device(&state, async |device| device.set_config_shape(shape).await).await
 }
 
 /// POST /api/play-pause -- send play/pause media command.
@@ -554,8 +663,8 @@ async fn set_play_pause(
     State(state): State<AppState>,
     Json(payload): Json<ValueU8Request>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_play_pause(payload.value).await })
+    with_device(&state, async |device| {
+        device.set_play_pause(payload.value).await
     })
     .await
 }
@@ -565,8 +674,62 @@ async fn set_skip(
     State(state): State<AppState>,
     Json(payload): Json<ValueU8Request>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_skip(payload.value).await })
+    with_device(&state, async |device| device.set_skip(payload.value).await).await
+}
+
+/// The largest list of actions for one request. A sound profile has 8.
+///
+/// The limit keeps one request from a long hold of the device session.
+const MAX_ACTIONS: usize = 16;
+
+/// The commands for a list of actions, in the order of the list.
+///
+/// One action that is not valid makes the full list not valid, so the
+/// device gets each write of a list or no write.
+fn commands_for(actions: &[ActionRequest]) -> anyhow::Result<Vec<Command>> {
+    if actions.len() > MAX_ACTIONS {
+        anyhow::bail!(
+            "Too many actions: {}. The limit is {MAX_ACTIONS}.",
+            actions.len()
+        );
+    }
+    actions
+        .iter()
+        .map(|request| {
+            let command = Command::from_action(&request.action, request.value.as_action_value())?;
+            // The encoding checks the range of a level.
+            command.encode_packet()?;
+            Ok(command)
+        })
+        .collect()
+}
+
+/// POST /api/actions -- apply a list of control actions in order.
+///
+/// The page sends a sound profile as one list, not as one request for each
+/// control. The list is checked in full before the first write. The writes
+/// use one device session, so no other request comes between them, and they
+/// stop at the first write that fails.
+async fn apply_actions(
+    State(state): State<AppState>,
+    Json(payload): Json<ActionsRequest>,
+) -> impl IntoResponse {
+    let commands = match commands_for(&payload.actions) {
+        Ok(commands) => commands,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": format!("{e}") })),
+            )
+                .into_response();
+        }
+    };
+
+    with_device(&state, async |device| {
+        for command in commands {
+            device.send(command).await?;
+        }
+        Ok(())
     })
     .await
 }
@@ -575,32 +738,217 @@ async fn set_skip(
 // Helper
 // ============================================================================
 
-/// Lock the device mutex, run an async operation, and return the updated state.
+/// The 400 reply for a `value` that is not a name of an input, a mode, or a
+/// shape.
+fn unknown_name(kind: &str, value: &str) -> axum::response::Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(serde_json::json!({
+            "error": format!("Unknown {kind}: {}", value.to_lowercase())
+        })),
+    )
+        .into_response()
+}
+
+/// Take the device session, run an async operation, and return the updated state.
 ///
 /// Returns 400 if no device is connected, 500 on operation failure, or 200
 /// with the updated device state JSON on success.
 async fn with_device<F>(state: &AppState, op: F) -> axum::response::Response
 where
-    F: for<'a> FnOnce(
-        &'a mut StealthTechDevice,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + 'a>,
-    >,
+    F: AsyncFnOnce(&mut StealthTechDevice) -> anyhow::Result<()>,
 {
-    let mut device_guard = state.device.lock().await;
-    match device_guard.as_mut() {
-        Some(device) => match op(device).await {
-            Ok(()) => Json(DeviceStateResponse::from_device(device)).into_response(),
-            Err(e) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": format!("{}", e) })),
-            )
-                .into_response(),
-        },
-        None => (
+    let no_device = || {
+        (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": "No device connected" })),
         )
+            .into_response()
+    };
+
+    // With no device, reply at once. A connect can hold the session for the
+    // time of a device search.
+    if state.view().is_none() {
+        return no_device();
+    }
+    let mut session = state.session().await;
+    let Some(device) = session.device() else {
+        return no_device();
+    };
+    match op(device).await {
+        Ok(()) => Json(DeviceStateResponse::from_device(device)).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": format!("{}", e) })),
+        )
             .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use libstealthtech_core::protocol::characteristics::CHAR_UPSTREAM;
+
+    /// The answer to the state request, in the order of the response codes
+    /// in `docs/protocol-mapping.md`.
+    fn state_answer(power_on: bool, sound_mode: Option<SoundMode>) -> Vec<Response> {
+        let mut answer = vec![
+            Response::Volume(18),
+            Response::CenterVolume(15),
+            Response::Treble(10),
+            Response::Bass(10),
+            Response::MuteState(false),
+            Response::QuietMode(false),
+            Response::Balance(50),
+            Response::Layout(0),
+            Response::CurrentInput(Input::HdmiArc),
+            Response::Power(power_on),
+        ];
+        answer.extend(sound_mode.map(Response::CurrentSoundMode));
+        answer.extend([
+            Response::Covering(1),
+            Response::ArmType(1),
+            Response::SubwooferConnected(true),
+            Response::RearVolume(20),
+        ]);
+        answer
+    }
+
+    /// The answer to the version request for `components` firmware components.
+    fn version_answer(components: u8) -> Vec<Response> {
+        (1..=components)
+            .map(|fw_type| Response::FirmwareVersion {
+                fw_type,
+                major: 1,
+                minor: 71,
+            })
+            .collect()
+    }
+
+    fn state_after(answers: &[Vec<Response>]) -> DeviceState {
+        let mut state = DeviceState::default();
+        for response in answers.iter().flatten() {
+            state.apply_response(response);
+        }
+        state
+    }
+
+    #[test]
+    fn notification_message_has_the_bytes_the_decoded_text_and_the_device_state() {
+        let value = [0xCC, 0x05, 0xAA, 0x01, 0x12];
+        let response = Response::decode(CHAR_UPSTREAM, &value);
+        let state = state_after(&[vec![
+            Response::Power(true),
+            response.clone(),
+            Response::CurrentInput(Input::Bluetooth),
+            Response::Layout(1),
+        ]]);
+        let state =
+            DeviceStateResponse::connected(Some("StealthTech Sound + Charge"), "AA:BB", &state);
+
+        let text = notification_message(CHAR_UPSTREAM, &value, &response, state).unwrap();
+
+        let message: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            message,
+            serde_json::json!({
+                "type": "notification",
+                "uuid": "65786365-6c70-6f69-6e74-2e636f6d0001",
+                "hex": "cc05aa0112",
+                "decoded": "Volume: 18/36",
+                "state": {
+                    "connected": true,
+                    "name": "StealthTech Sound + Charge",
+                    "address": "AA:BB",
+                    "volume": 18,
+                    "bass": null,
+                    "treble": null,
+                    "center_volume": null,
+                    "rear_channel_volume": null,
+                    "balance": null,
+                    "mute": null,
+                    "power": true,
+                    "quiet_couch": null,
+                    "subwoofer_connected": null,
+                    "config_shape": "L-Shape",
+                    "input": "Bluetooth",
+                    "sound_mode": null,
+                    "firmware": null,
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn a_list_of_actions_gives_each_command_in_order_or_no_command() {
+        let commands = |actions: serde_json::Value| {
+            let request: ActionsRequest =
+                serde_json::from_value(serde_json::json!({ "actions": actions })).unwrap();
+            commands_for(&request.actions).map_err(|e| e.to_string())
+        };
+        let volume = serde_json::json!({ "action": "volume", "value": 20 });
+
+        assert_eq!(
+            commands(serde_json::json!([
+                { "action": "input", "value": "aux" },
+                { "action": "mode", "value": "music" },
+                volume,
+                { "action": "mute", "value": true },
+            ])),
+            Ok(vec![
+                Command::SetInput(Input::Aux),
+                Command::SetSoundMode(SoundMode::Music),
+                Command::SetVolume(20),
+                Command::SetMute(true),
+            ])
+        );
+        assert_eq!(
+            commands(serde_json::json!([volume, { "action": "warp", "value": 1 }])),
+            Err("Unknown action: warp".to_string())
+        );
+        assert_eq!(
+            commands(serde_json::json!([volume, { "action": "bass", "value": 21 }])),
+            Err("Value out of range: 21 not in [0, 20]".to_string())
+        );
+        assert_eq!(
+            commands(serde_json::Value::Array(vec![volume; 17])),
+            Err("Too many actions: 17. The limit is 16.".to_string())
+        );
+    }
+
+    #[test]
+    fn connect_wait_ends_only_after_the_full_state_and_the_three_versions() {
+        let movies = Some(SoundMode::Movies);
+        let rows = [
+            (
+                "full state and versions",
+                vec![state_answer(true, movies), version_answer(3)],
+                true,
+            ),
+            ("no answer", vec![], false),
+            ("no version answer", vec![state_answer(true, movies)], false),
+            (
+                "two of three versions",
+                vec![state_answer(true, movies), version_answer(2)],
+                false,
+            ),
+            ("no state answer", vec![version_answer(3)], false),
+            // Manual mode has no read value, so the device reports no sound mode.
+            (
+                "Manual sound mode",
+                vec![state_answer(true, None), version_answer(3)],
+                false,
+            ),
+            // After the power report, the audio reports of a device in standby are discarded.
+            (
+                "standby",
+                vec![state_answer(false, movies), version_answer(3)],
+                false,
+            ),
+        ];
+        for (name, answers, complete) in rows {
+            assert_eq!(burst_complete(&state_after(&answers)), complete, "{name}");
+        }
     }
 }

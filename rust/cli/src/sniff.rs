@@ -8,7 +8,7 @@ use futures::StreamExt;
 use libstealthtech_core::ble::connection::{Connection, ConnectionConfig};
 use libstealthtech_core::ble::gatt;
 use libstealthtech_core::ble::scanner::Scanner;
-use libstealthtech_core::protocol::characteristics::STEALTHTECH_DEVICE_NAMES;
+use libstealthtech_core::protocol::characteristics::is_stealthtech_name;
 
 #[derive(Subcommand)]
 pub enum SniffCommands {
@@ -84,11 +84,11 @@ pub async fn run(command: SniffCommands, scan_timeout: u64) -> anyhow::Result<()
                     .map(|r| format!("{} dBm", r))
                     .unwrap_or_else(|| "N/A".into());
 
-                let lower = name.to_lowercase();
-                let is_st = STEALTHTECH_DEVICE_NAMES
-                    .iter()
-                    .any(|pattern| lower.contains(pattern));
-                let marker = if is_st { " <- StealthTech?" } else { "" };
+                let marker = if is_stealthtech_name(name) {
+                    " <- StealthTech?"
+                } else {
+                    ""
+                };
 
                 println!("{:<30} {:<20} {:<8}{}", name, device.address, rssi, marker);
             }
@@ -123,7 +123,6 @@ pub async fn run(command: SniffCommands, scan_timeout: u64) -> anyhow::Result<()
                         || c.properties
                             .contains(btleplug::api::CharPropFlags::INDICATE)
                 })
-                .cloned()
                 .collect();
 
             println!(
@@ -208,7 +207,6 @@ pub async fn run(command: SniffCommands, scan_timeout: u64) -> anyhow::Result<()
             let readable: Vec<_> = chars
                 .iter()
                 .filter(|c| c.properties.contains(btleplug::api::CharPropFlags::READ))
-                .cloned()
                 .collect();
 
             println!("Reading {} readable characteristics...\n", readable.len());
@@ -220,12 +218,12 @@ pub async fn run(command: SniffCommands, scan_timeout: u64) -> anyhow::Result<()
                 match conn.read(char).await {
                     Ok(data) => {
                         let hex_str = hex::encode(&data);
-                        let utf8 = String::from_utf8(data.clone()).ok().filter(|s| {
+                        let utf8 = std::str::from_utf8(&data).ok().filter(|s| {
                             s.chars()
                                 .all(|c| c.is_ascii_graphic() || c.is_ascii_whitespace())
                         });
 
-                        let display = if let Some(ref s) = utf8 {
+                        let display = if let Some(s) = utf8 {
                             format!("{} (\"{}\")", hex_str, s)
                         } else {
                             hex_str
@@ -268,11 +266,10 @@ pub async fn run(command: SniffCommands, scan_timeout: u64) -> anyhow::Result<()
             let char = chars
                 .iter()
                 .find(|c| c.uuid == target_uuid)
-                .ok_or_else(|| anyhow::anyhow!("Characteristic {} not found", uuid))?
-                .clone();
+                .ok_or_else(|| anyhow::anyhow!("Characteristic {} not found", uuid))?;
 
             println!("Writing {} bytes to {}...", raw_data.len(), uuid);
-            conn.write(&char, &raw_data, btleplug::api::WriteType::WithoutResponse)
+            conn.write(char, &raw_data, btleplug::api::WriteType::WithoutResponse)
                 .await?;
             println!("✓ Write successful");
 
@@ -290,15 +287,17 @@ async fn connect_to_device(
 ) -> anyhow::Result<(Connection, Option<String>, String)> {
     let scanner = Scanner::new().await?;
 
+    let timeout = Duration::from_secs(scan_timeout);
+
+    // The scan stops when the device shows. The timeout is the upper limit.
     let device = if let Some(ref addr) = address {
-        // When address is specified, scan all devices (not just StealthTech)
-        let all = scanner.scan_all(Duration::from_secs(scan_timeout)).await?;
-        all.into_iter()
-            .find(|d| d.address.to_lowercase() == addr.to_lowercase())
+        // When address is specified, the device can have any name.
+        scanner
+            .find_by_address(addr, timeout)
+            .await?
             .ok_or_else(|| anyhow::anyhow!("Device {} not found", addr))?
     } else {
-        let devices = scanner.scan(Duration::from_secs(scan_timeout)).await?;
-        devices.into_iter().next().ok_or_else(|| {
+        scanner.find_first(timeout).await?.ok_or_else(|| {
             anyhow::anyhow!(
                 "No StealthTech devices found. Use --address to specify a device, \
                      or run `stealthtech sniff scan-all` to see all BLE devices."
@@ -312,11 +311,9 @@ async fn connect_to_device(
         device.address
     );
 
-    let name = device.name.clone();
-    let addr = device.address.clone();
     let mut conn = Connection::new(device.peripheral, ConnectionConfig::default());
     conn.connect().await?;
 
     println!("✓ Connected\n");
-    Ok((conn, name, addr))
+    Ok((conn, device.name, device.address))
 }

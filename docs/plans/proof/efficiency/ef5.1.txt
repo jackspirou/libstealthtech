@@ -1,0 +1,80 @@
+EF5.1 Connection report shown only on a change: browser probes
+===============================================================
+
+Date: 2026-12-17. Commit 7eeeff1. Chrome through the chrome-devtools CLI
+1.9.0. The page came from `stealthtech serve --port 18485` (debug build).
+An init script set `window["ga-disable-G-S8RFN5QZJH"] = true` and defined a
+counted `window.gtag`, so the probe sent no data to the analytics property
+and could count the events that the page makes. No JS suite exists in the
+repository, so the proof is one probe function that ran on the old code and
+then on the new code. No device was connected: each report came from a call
+of `StealthTech.updateUI(...)`.
+
+Design
+------
+
+  `showConnection(connected, name)` in shared.js owns the connection report.
+  It returns at once when the shared flag, the state of `#connection-panel`,
+  and the shown name are all equal to the report. The card state is in the
+  comparison because a transport changes the card outside `updateUI` (the
+  Bluetooth auto-reconnect path sets "connecting" and later reports
+  `connected: true` with no disconnected report between).
+
+  `applyControlState()` owns the enabled state of the controls. It has three
+  states: "off" (no connection), "standby" (connected, power off), and "on".
+  It writes the `disabled` properties only when the state changes.
+
+Probe: before (2b9fc57) and after (7eeeff1)
+-------------------------------------------
+
+  Case                                         Before            After
+  device_connected events, 2 equal reports     2                 1
+  device_connected events, 6 equal reports     6                 1
+  standby (connected, power false)             24 of 24 enabled  0 of 24 enabled,
+                                                                 power button enabled
+  connected, power not reported                24 of 24 enabled  24 of 24 enabled
+  card set to "connecting", then a connected   card "connected"  card "connected",
+    report                                     events 7          indicator hidden,
+                                                                 status "Connected -
+                                                                 Probe", events 2
+  name change ("Probe" to "Probe 2")           events 8          status and title
+                                                                 show "Probe 2",
+                                                                 events 2
+  device_disconnected events, 2 equal reports  2                 1
+  disconnected report with a power report      24 of 24 enabled  0 of 24 enabled
+
+Probe: mode switch (after)
+--------------------------
+
+  An init script answered `/api/state` with a connected state and
+  `/api/disconnect` with a disconnected state.
+
+  Server mode at load:  24 controls enabled, 1 device_connected event.
+  Bluetooth tab:        card "disconnected", device panel hidden, Bluetooth
+                        controls shown, 0 controls enabled, 1
+                        device_disconnected event, one POST /api/disconnect.
+  Server tab again:     connected, 2 device_connected events.
+  No page error in the three steps.
+
+Checks
+------
+
+  `make ci`: exit 0, 102 tests.
+
+Behavior changes
+----------------
+
+  - An analytics event occurs only when the shown connection changes. A
+    name change sends no event.
+  - In standby, only the power button is enabled. Before, each control was
+    enabled and its handler did nothing.
+  - A power report with no connection does not enable the controls.
+  - A new profile button is enabled when the device is connected and the
+    power state is not reported yet. Before, it was disabled until the next
+    report.
+
+UNVERIFIED
+----------
+
+  - The reports of a real device. No connection to a device was made.
+  - Browsers other than Chrome on macOS.

@@ -1,7 +1,9 @@
 # Google Analytics — StealthTech
 
 **Property ID:** `G-S8RFN5QZJH`
-**Tag location:** `rust/cli/src/serve/static/index.html` (immediately after `<head>`)
+**Tag location:** `rust/cli/src/serve/static/index.html` (in `<head>`, after the charset)
+**Where it runs:** only on the exported site (`stealthtech export`, the public website). The page that `stealthtech serve` gives defines no `gtag` function and makes no request to Google, so `trackEvent` does nothing there. The exported site has only the Web Bluetooth mode. Thus new data has no `transport_switch` event, and `transport` is always `bluetooth`.
+**Load time:** the tag script (`gtag.js`) loads after the page `load` event. Each event before that stays in `dataLayer`, and the tag sends it when it loads.
 **Tracking code:** `rust/cli/src/serve/static/shared.js` — all events use a `trackEvent(name, params)` wrapper around `gtag("event", ...)`
 
 ---
@@ -218,7 +220,7 @@ Mark these at **Admin > Data Display > Events** by toggling **Mark as key event*
 
 To enable GA4 DebugView for real-time parameter inspection:
 
-1. Temporarily add to `index.html`:
+1. Temporarily change the `config` line in `index.html`, then export the site:
    ```js
    gtag('config', 'G-S8RFN5QZJH', { debug_mode: true });
    ```

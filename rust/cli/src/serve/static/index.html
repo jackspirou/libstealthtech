@@ -1,16 +1,27 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <!-- Google tag (gtag.js) -->
-    <script async src="https://www.googletagmanager.com/gtag/js?id=G-S8RFN5QZJH"></script>
-    <script>
-      window.dataLayer = window.dataLayer || [];
-      function gtag(){dataLayer.push(arguments);}
-      gtag('js', new Date());
-
-      gtag('config', 'G-S8RFN5QZJH');
-    </script>
     <meta charset="UTF-8">
+    <!-- Google tag (gtag.js). Only the exported site has analytics: the page
+         of the local server defines no gtag and makes no request to Google.
+         The tag script loads after the page. Until then, each event stays in
+         dataLayer. -->
+    <script>
+      if (document.documentElement.hasAttribute("data-export")) {
+        window.dataLayer = window.dataLayer || [];
+        window.gtag = function(){dataLayer.push(arguments);};
+        gtag('js', new Date());
+
+        gtag('config', 'G-S8RFN5QZJH');
+
+        window.addEventListener('load', function () {
+          var tag = document.createElement('script');
+          tag.async = true;
+          tag.src = 'https://www.googletagmanager.com/gtag/js?id=G-S8RFN5QZJH';
+          document.head.appendChild(tag);
+        });
+      }
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Control Your Lovesac Sactionals StealthTech Sound + Charge From Your Phone</title>
     <meta name="description" content="Open this page on your phone and connect to your Lovesac Sactionals StealthTech Sound + Charge system in seconds. No app to install — control volume, bass, treble, inputs, and sound modes right from your browser.">
@@ -29,6 +40,9 @@
     <meta name="twitter:description" content="Open this page and instantly connect to your Lovesac Sactionals Sound + Charge system. No app install required.">
     <!-- PWA / Mobile -->
     <link rel="stylesheet" href="style.css">
+    <!-- The Bluetooth transport: get its WASM module and glue in parallel with the page -->
+    <link rel="modulepreload" href="pkg/libstealthtech_wasm.js">
+    <link rel="preload" href="pkg/libstealthtech_wasm_bg.wasm" as="fetch" type="application/wasm" crossorigin>
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#0071e3" media="(prefers-color-scheme: light)">
@@ -59,6 +73,15 @@
       var m = e ? "bluetooth" : (localStorage.getItem("stealthtech-mode") || "server");
       document.documentElement.dataset.initialMode = m;
     })();
+    </script>
+    <!-- Offline use. Only the exported site has a service worker: `stealthtech
+         export` writes its sw.js, which keeps the files of this page. -->
+    <script>
+      if (document.documentElement.hasAttribute("data-export") && "serviceWorker" in navigator) {
+        window.addEventListener("load", function () {
+          navigator.serviceWorker.register("sw.js").catch(function () {});
+        });
+      }
     </script>
 </head>
 <body>

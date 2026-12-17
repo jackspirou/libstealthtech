@@ -4,13 +4,16 @@
 //! aggressive retry logic, connection health monitoring, and automatic reconnection
 //! to provide a far more reliable experience than the official app.
 
+use std::collections::BTreeSet;
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use btleplug::api::{Characteristic, Peripheral as _, WriteType};
 use btleplug::platform::Peripheral;
 use tokio::sync::watch;
 use tracing::{debug, error, info, warn};
+use uuid::Uuid;
 
 /// Connection state observable by consumers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,8 +50,24 @@ pub struct ConnectionConfig {
     pub connect_timeout: Duration,
     /// Timeout for GATT service discovery after connection.
     pub discovery_timeout: Duration,
-    /// Interval for connection health checks (keepalive reads).
-    pub keepalive_interval: Duration,
+}
+
+impl ConnectionConfig {
+    /// The wait before reconnection attempt `attempt`, counted from 1.
+    ///
+    /// The first attempt has no wait. Each later attempt doubles the wait,
+    /// from `reconnect_base_delay` up to `reconnect_max_delay`.
+    pub fn reconnect_delay(&self, attempt: u32) -> Duration {
+        // Attempt 2 is the first with a wait, so it has the base delay.
+        let Some(doublings) = attempt.checked_sub(2) else {
+            return Duration::ZERO;
+        };
+        std::cmp::min(
+            self.reconnect_base_delay
+                .saturating_mul(2u32.saturating_pow(doublings)),
+            self.reconnect_max_delay,
+        )
+    }
 }
 
 impl Default for ConnectionConfig {
@@ -59,7 +78,6 @@ impl Default for ConnectionConfig {
             reconnect_max_delay: Duration::from_secs(30),
             connect_timeout: Duration::from_secs(15),
             discovery_timeout: Duration::from_secs(10),
-            keepalive_interval: Duration::from_secs(5),
         }
     }
 }
@@ -71,6 +89,9 @@ impl Default for ConnectionConfig {
 pub struct Connection {
     peripheral: Peripheral,
     config: ConnectionConfig,
+    /// The characteristics from the last service discovery. The peripheral
+    /// makes a new set for each request, so a write uses this one.
+    characteristics: Arc<BTreeSet<Characteristic>>,
     state_tx: watch::Sender<ConnectionState>,
     state_rx: watch::Receiver<ConnectionState>,
 }
@@ -82,6 +103,7 @@ impl Connection {
         Self {
             peripheral,
             config,
+            characteristics: Arc::default(),
             state_tx,
             state_rx,
         }
@@ -110,6 +132,7 @@ impl Connection {
         )
         .await
         .map_err(|_| anyhow::anyhow!("Service discovery timed out"))??;
+        self.characteristics = Arc::new(self.peripheral.characteristics());
 
         self.state_tx.send_replace(ConnectionState::Connected);
         info!("Connected and services discovered");
@@ -131,8 +154,8 @@ impl Connection {
     }
 
     /// Get all discovered GATT characteristics.
-    pub fn characteristics(&self) -> std::collections::BTreeSet<Characteristic> {
-        self.peripheral.characteristics()
+    pub fn characteristics(&self) -> BTreeSet<Characteristic> {
+        BTreeSet::clone(&self.characteristics)
     }
 
     /// Read a characteristic value, with automatic reconnection on failure.
@@ -187,6 +210,25 @@ impl Connection {
         }
     }
 
+    /// Write to the characteristic with `uuid`, with automatic reconnection
+    /// on failure.
+    ///
+    /// The characteristic comes from the last service discovery, so a caller
+    /// with only the UUID makes no copy of the characteristic set.
+    pub async fn write_to(
+        &mut self,
+        uuid: Uuid,
+        data: &[u8],
+        write_type: WriteType,
+    ) -> anyhow::Result<()> {
+        let characteristics = Arc::clone(&self.characteristics);
+        let characteristic = characteristics
+            .iter()
+            .find(|c| c.uuid == uuid)
+            .ok_or_else(|| anyhow::anyhow!("Characteristic {} not found on device", uuid))?;
+        self.write(characteristic, data, write_type).await
+    }
+
     /// Subscribe to notifications on a characteristic.
     pub async fn subscribe(&self, characteristic: &Characteristic) -> anyhow::Result<()> {
         self.peripheral.subscribe(characteristic).await?;
@@ -214,10 +256,7 @@ impl Connection {
             self.state_tx
                 .send_replace(ConnectionState::Reconnecting { attempt });
 
-            let delay = std::cmp::min(
-                self.config.reconnect_base_delay * 2u32.saturating_pow(attempt - 1),
-                self.config.reconnect_max_delay,
-            );
+            let delay = self.config.reconnect_delay(attempt);
 
             warn!(
                 attempt,
@@ -242,6 +281,7 @@ impl Connection {
                     )
                     .await
                     {
+                        self.characteristics = Arc::new(self.peripheral.characteristics());
                         self.state_tx.send_replace(ConnectionState::Connected);
                         info!(attempt, "Reconnected successfully");
                         return Ok(());
@@ -261,5 +301,30 @@ impl Connection {
             "Failed to reconnect after {} attempts",
             self.config.max_reconnect_attempts
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_reconnect_attempt_has_no_wait_and_later_waits_double_to_the_limit() {
+        let config = ConnectionConfig::default();
+        let waits: Vec<Duration> = (1..=9).map(|n| config.reconnect_delay(n)).collect();
+        assert_eq!(
+            waits,
+            [
+                Duration::ZERO,
+                Duration::from_millis(500),
+                Duration::from_secs(1),
+                Duration::from_secs(2),
+                Duration::from_secs(4),
+                Duration::from_secs(8),
+                Duration::from_secs(16),
+                Duration::from_secs(30),
+                Duration::from_secs(30),
+            ]
+        );
     }
 }

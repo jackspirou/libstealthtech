@@ -1,0 +1,30 @@
+EF2.1 early scan exit: timing probe
+===================================
+
+Date: 2026-12-17. Host: macOS arm64, CoreBluetooth adapter, btleplug 0.13.6.
+No StealthTech device was in range (a 3 s scan showed 12 devices, 0 with a
+StealthTech name). The probe used other devices that advertised nearby. It
+did not connect to a device.
+
+Probe program: a temporary binary outside the repository that calls
+`Scanner::find_by_address(<identifier>, 5 s)` in a new process and prints the
+elapsed time. The identifiers came from `stealthtech --scan-timeout 3 sniff
+scan-all`. Each device had two runs.
+
+  device 1: found=true 349 ms    found=true 1869 ms
+  device 2: found=false 5002 ms  found=true 340 ms
+  device 3: found=true 4844 ms   found=true 3947 ms
+  device 4: found=true 952 ms    found=true 946 ms
+
+Before the change, each connect command waited the full scan window (5 s by
+default) before it read the device list.
+
+Not-found path:
+  /usr/bin/time -p stealthtech --scan-timeout 3 \
+    --address 00000000-0000-0000-0000-000000000000 info
+  Error: Device with address 00000000-0000-0000-0000-000000000000 not found
+  real 3.07
+
+UNVERIFIED: the time to find a real StealthTech center channel, and the
+connect step after the search. No hardware was available. The time depends on
+how frequently the device advertises.

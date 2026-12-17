@@ -26,6 +26,7 @@
 //! (MIT, Alex Rosenberg) and MCU firmware string analysis.
 
 use std::fmt;
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -44,25 +45,76 @@ pub enum ProtocolError {
 
     #[error("Value out of range: {value} not in [{min}, {max}]")]
     OutOfRange { value: i32, min: i32, max: i32 },
+
+    #[error("Unknown name: {0}")]
+    UnknownName(String),
+
+    #[error("Unknown action: {0}")]
+    UnknownAction(String),
+
+    #[error("The value of action {0} has the wrong type")]
+    WrongValueType(String),
 }
 
 // ============================================================================
-// Packet format helpers
+// Packets
 // ============================================================================
 
+/// The bytes of one encoded command.
+///
+/// A command has 4 or 5 bytes, so a packet needs no heap buffer. A packet
+/// is used as a byte slice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Packet {
+    bytes: [u8; 5],
+    len: u8,
+}
+
+impl Packet {
+    const fn four_bytes(bytes: [u8; 4]) -> Self {
+        let [a, b, c, d] = bytes;
+        Self {
+            bytes: [a, b, c, d, 0],
+            len: 4,
+        }
+    }
+}
+
+impl std::ops::Deref for Packet {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.bytes[..usize::from(self.len)]
+    }
+}
+
 /// Format A: `AA <cmd_id> <sub_cmd_id> 01 <value>` (5 bytes).
-fn format_a(cmd_id: u8, sub_cmd_id: u8, value: u8) -> Vec<u8> {
-    vec![0xAA, cmd_id, sub_cmd_id, 0x01, value]
+fn format_a(cmd_id: u8, sub_cmd_id: u8, value: u8) -> Packet {
+    Packet {
+        bytes: [0xAA, cmd_id, sub_cmd_id, 0x01, value],
+        len: 5,
+    }
 }
 
 /// Format B: `AA <cmd_id> <value> 00` (4 bytes).
-fn format_b(cmd_id: u8, value: u8) -> Vec<u8> {
-    vec![0xAA, cmd_id, value, 0x00]
+fn format_b(cmd_id: u8, value: u8) -> Packet {
+    Packet::four_bytes([0xAA, cmd_id, value, 0x00])
 }
 
 // ============================================================================
 // Enums
 // ============================================================================
+
+/// Find the value that has `name` as one of its names.
+///
+/// The compare ignores the ASCII case and makes no copy of `name`.
+fn from_name<T: Copy>(name: &str, values: &[(T, &[&str])]) -> Result<T, ProtocolError> {
+    values
+        .iter()
+        .find(|(_, names)| names.iter().any(|n| n.eq_ignore_ascii_case(name)))
+        .map(|(value, _)| *value)
+        .ok_or_else(|| ProtocolError::UnknownName(name.to_string()))
+}
 
 /// Audio input source selection.
 ///
@@ -93,6 +145,23 @@ impl Input {
             3 => Ok(Input::Optical),
             other => Err(ProtocolError::UnknownByte(other)),
         }
+    }
+}
+
+impl FromStr for Input {
+    type Err = ProtocolError;
+
+    /// Parse a name of an input. The compare ignores the ASCII case.
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        from_name(
+            name,
+            &[
+                (Input::HdmiArc, &["hdmi", "hdmi_arc", "hdmiarc", "hdmi arc"]),
+                (Input::Bluetooth, &["bluetooth", "bt"]),
+                (Input::Aux, &["aux", "auxiliary"]),
+                (Input::Optical, &["optical", "toslink"]),
+            ],
+        )
     }
 }
 
@@ -153,6 +222,24 @@ impl SoundMode {
     }
 }
 
+impl FromStr for SoundMode {
+    type Err = ProtocolError;
+
+    /// Parse a name of a sound mode. The compare ignores the ASCII case.
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        from_name(
+            name,
+            &[
+                (SoundMode::Movies, &["movies", "movie"]),
+                (SoundMode::Music, &["music"]),
+                (SoundMode::Tv, &["tv", "television"]),
+                (SoundMode::News, &["news", "dialog"]),
+                (SoundMode::Manual, &["manual"]),
+            ],
+        )
+    }
+}
+
 impl fmt::Display for SoundMode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -196,6 +283,23 @@ impl ConfigShape {
     }
 }
 
+impl FromStr for ConfigShape {
+    type Err = ProtocolError;
+
+    /// Parse a name of a shape. The compare ignores the ASCII case.
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        from_name(
+            name,
+            &[
+                (ConfigShape::Straight, &["straight"]),
+                (ConfigShape::LShape, &["lshape", "l-shape"]),
+                (ConfigShape::UShape, &["ushape", "u-shape"]),
+                (ConfigShape::Pit, &["pit"]),
+            ],
+        )
+    }
+}
+
 impl fmt::Display for ConfigShape {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -211,10 +315,21 @@ impl fmt::Display for ConfigShape {
 // Commands
 // ============================================================================
 
+/// The value that a user interface gives with a control action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionValue<'a> {
+    /// A level or a code, for example a volume.
+    Level(u8),
+    /// An on or off value.
+    Switch(bool),
+    /// A name, for example the name of an input.
+    Name(&'a str),
+}
+
 /// A command to send to the StealthTech center channel.
 ///
 /// Each command encodes to a specific characteristic UUID and byte payload.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     // === Audio Controls (EqControl characteristic, 0003) ===
     /// Set master volume (0-36).
@@ -311,6 +426,15 @@ impl Command {
     ///
     /// Returns the target characteristic UUID and the byte payload.
     pub fn encode(&self) -> Result<(Uuid, Vec<u8>), ProtocolError> {
+        let (uuid, packet) = self.encode_packet()?;
+        Ok((uuid, packet.to_vec()))
+    }
+
+    /// Encode command to a packet, with no heap buffer.
+    ///
+    /// Returns the target characteristic UUID and the same bytes as
+    /// [`Command::encode`].
+    pub fn encode_packet(&self) -> Result<(Uuid, Packet), ProtocolError> {
         self.validate()?;
 
         let (uuid, data) = match self {
@@ -349,10 +473,53 @@ impl Command {
             Command::GetState => (CHAR_DEVICE_INFO, format_b(0x01, 0x01)),
             // Version request differs from Format B: last byte is 0x01 not 0x00.
             // This distinguishes it from GetState (which uses format_b, trailing 0x00).
-            Command::GetFirmwareVersion => (CHAR_DEVICE_INFO, vec![0xAA, 0x01, 0x01, 0x01]),
+            Command::GetFirmwareVersion => (
+                CHAR_DEVICE_INFO,
+                Packet::four_bytes([0xAA, 0x01, 0x01, 0x01]),
+            ),
         };
 
         Ok((uuid, data))
+    }
+
+    /// The command for a control action of a user interface.
+    ///
+    /// The web page and the server name each control with one action name,
+    /// and this is the only table of these names. A level is not checked
+    /// against its range here, because the encoding does that.
+    pub fn from_action(action: &str, value: ActionValue<'_>) -> Result<Self, ProtocolError> {
+        let wrong_type = || ProtocolError::WrongValueType(action.to_string());
+        let level = || match value {
+            ActionValue::Level(level) => Ok(level),
+            _ => Err(wrong_type()),
+        };
+        let switch = || match value {
+            ActionValue::Switch(on) => Ok(on),
+            _ => Err(wrong_type()),
+        };
+        let name = || match value {
+            ActionValue::Name(name) => Ok(name),
+            _ => Err(wrong_type()),
+        };
+
+        Ok(match action {
+            "volume" => Command::SetVolume(level()?),
+            "bass" => Command::SetBass(level()?),
+            "treble" => Command::SetTreble(level()?),
+            "center-volume" => Command::SetCenterVolume(level()?),
+            "rear-volume" => Command::SetRearChannelVolume(level()?),
+            "balance" => Command::SetBalance(level()?),
+            "power" => Command::SetPower(switch()?),
+            "mute" => Command::SetMute(switch()?),
+            // The page names this control `quietCouch`.
+            "quiet-couch" | "quietCouch" => Command::SetQuietCouch(switch()?),
+            "input" => Command::SetInput(name()?.parse()?),
+            "mode" => Command::SetSoundMode(name()?.parse()?),
+            "config-shape" => Command::SetConfigShape(name()?.parse()?),
+            "play-pause" => Command::SetPlayPause(level()?),
+            "skip" => Command::SetSkip(level()?),
+            _ => return Err(ProtocolError::UnknownAction(action.to_string())),
+        })
     }
 }
 
@@ -961,17 +1128,21 @@ mod tests {
         assert!(!Response::Covering(2).is_audio_state());
         assert!(!Response::ArmType(1).is_audio_state());
         assert!(!Response::SubwooferConnected(true).is_audio_state());
-        assert!(!Response::FirmwareVersion {
-            fw_type: 1,
-            major: 1,
-            minor: 71
-        }
-        .is_audio_state());
-        assert!(!Response::Unknown {
-            characteristic_uuid: CHAR_UPSTREAM,
-            data: vec![0xCC]
-        }
-        .is_audio_state());
+        assert!(
+            !Response::FirmwareVersion {
+                fw_type: 1,
+                major: 1,
+                minor: 71
+            }
+            .is_audio_state()
+        );
+        assert!(
+            !Response::Unknown {
+                characteristic_uuid: CHAR_UPSTREAM,
+                data: vec![0xCC]
+            }
+            .is_audio_state()
+        );
     }
 
     // --- Response serde round-trip tests ---
@@ -1010,6 +1181,117 @@ mod tests {
             let deserialized: Response = serde_json::from_str(&json).unwrap();
             assert_eq!(response, deserialized, "round-trip failed for: {json}");
         }
+    }
+
+    // --- Name tests ---
+
+    #[test]
+    fn an_input_a_sound_mode_and_a_shape_parse_from_each_of_their_names() {
+        for (name, input) in [
+            ("hdmi", Input::HdmiArc),
+            ("hdmi_arc", Input::HdmiArc),
+            ("hdmi arc", Input::HdmiArc),
+            ("HdmiArc", Input::HdmiArc),
+            ("bluetooth", Input::Bluetooth),
+            ("BT", Input::Bluetooth),
+            ("aux", Input::Aux),
+            ("Auxiliary", Input::Aux),
+            ("optical", Input::Optical),
+            ("TOSLINK", Input::Optical),
+        ] {
+            assert_eq!(name.parse::<Input>().ok(), Some(input), "input {name}");
+        }
+        for (name, mode) in [
+            ("movies", SoundMode::Movies),
+            ("Movie", SoundMode::Movies),
+            ("music", SoundMode::Music),
+            ("TV", SoundMode::Tv),
+            ("television", SoundMode::Tv),
+            ("news", SoundMode::News),
+            ("dialog", SoundMode::News),
+            ("Manual", SoundMode::Manual),
+        ] {
+            assert_eq!(name.parse::<SoundMode>().ok(), Some(mode), "mode {name}");
+        }
+        for (name, shape) in [
+            ("straight", ConfigShape::Straight),
+            ("LShape", ConfigShape::LShape),
+            ("l-shape", ConfigShape::LShape),
+            ("ushape", ConfigShape::UShape),
+            ("U-Shape", ConfigShape::UShape),
+            ("pit", ConfigShape::Pit),
+        ] {
+            assert_eq!(
+                name.parse::<ConfigShape>().ok(),
+                Some(shape),
+                "shape {name}"
+            );
+        }
+
+        assert_eq!("hdmi2".parse::<Input>().ok(), None);
+        assert_eq!("".parse::<SoundMode>().ok(), None);
+        assert_eq!("l shape".parse::<ConfigShape>().ok(), None);
+    }
+
+    // --- Control actions ---
+
+    #[test]
+    fn each_control_action_gives_its_command() {
+        use ActionValue::{Level, Name, Switch};
+
+        let rows = [
+            ("volume", Level(18), Command::SetVolume(18)),
+            ("bass", Level(10), Command::SetBass(10)),
+            ("treble", Level(15), Command::SetTreble(15)),
+            ("center-volume", Level(20), Command::SetCenterVolume(20)),
+            ("rear-volume", Level(25), Command::SetRearChannelVolume(25)),
+            ("balance", Level(50), Command::SetBalance(50)),
+            ("power", Switch(false), Command::SetPower(false)),
+            ("mute", Switch(true), Command::SetMute(true)),
+            ("quiet-couch", Switch(true), Command::SetQuietCouch(true)),
+            ("quietCouch", Switch(false), Command::SetQuietCouch(false)),
+            ("input", Name("hdmi"), Command::SetInput(Input::HdmiArc)),
+            (
+                "mode",
+                Name("movies"),
+                Command::SetSoundMode(SoundMode::Movies),
+            ),
+            (
+                "config-shape",
+                Name("ushape"),
+                Command::SetConfigShape(ConfigShape::UShape),
+            ),
+            ("play-pause", Level(1), Command::SetPlayPause(1)),
+            ("skip", Level(0), Command::SetSkip(0)),
+        ];
+        for (action, value, expected) in rows {
+            assert_eq!(
+                Command::from_action(action, value).unwrap(),
+                expected,
+                "action {action}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_control_action_is_an_error() {
+        let error = Command::from_action("warp", ActionValue::Level(1)).unwrap_err();
+        assert_eq!(error.to_string(), "Unknown action: warp");
+    }
+
+    #[test]
+    fn a_control_action_refuses_a_value_of_the_wrong_type() {
+        let error = Command::from_action("volume", ActionValue::Name("loud")).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "The value of action volume has the wrong type"
+        );
+    }
+
+    #[test]
+    fn a_control_action_refuses_an_unknown_name() {
+        let error = Command::from_action("input", ActionValue::Name("vinyl")).unwrap_err();
+        assert_eq!(error.to_string(), "Unknown name: vinyl");
     }
 
     // --- UUID tests ---

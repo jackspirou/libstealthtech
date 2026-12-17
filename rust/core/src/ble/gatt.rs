@@ -111,7 +111,7 @@ pub async fn discover_gatt_profile(
             match connection.read(char).await {
                 Ok(data) => {
                     let hex_str = hex::encode(&data);
-                    let utf8_str = String::from_utf8(data.clone()).ok().filter(|s| {
+                    let utf8_str = String::from_utf8(data).ok().filter(|s| {
                         s.chars()
                             .all(|c| c.is_ascii_graphic() || c.is_ascii_whitespace())
                     });
