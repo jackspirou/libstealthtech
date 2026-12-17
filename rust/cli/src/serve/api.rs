@@ -1,5 +1,6 @@
 //! REST API endpoint handlers for the StealthTech web server.
 
+use std::future::Future;
 use std::time::Duration;
 
 use axum::extract::State;
@@ -363,6 +364,11 @@ async fn get_state(State(state): State<AppState>) -> impl IntoResponse {
 
 /// GET /api/devices -- scan for nearby StealthTech devices.
 async fn scan_devices(State(state): State<AppState>) -> impl IntoResponse {
+    run_to_end(scan(state)).await
+}
+
+/// Scan for StealthTech devices, and keep the results for a later connect.
+async fn scan(state: AppState) -> axum::response::Response {
     let scanner = state.scanner.lock().await;
     match scanner.scan(Duration::from_secs(5)).await {
         Ok(devices) => {
@@ -434,13 +440,18 @@ async fn connect_device(
     State(state): State<AppState>,
     Json(payload): Json<ConnectRequest>,
 ) -> impl IntoResponse {
+    run_to_end(connect(state, payload.address)).await
+}
+
+/// Make the device with `address` the device of the session.
+async fn connect(state: AppState, address: String) -> axum::response::Response {
     // One connect or disconnect sequence at a time. A disconnect or a second
     // connect waits for this sequence, which includes the search of at most
     // `CONNECT_SEARCH_LIMIT`.
     let mut session = state.session().await;
 
     if let Some(device) = session.device()
-        && device.address().eq_ignore_ascii_case(&payload.address)
+        && device.address().eq_ignore_ascii_case(&address)
         && device.is_connected().await
     {
         return Json(DeviceStateResponse::from_device(device)).into_response();
@@ -451,7 +462,7 @@ async fn connect_device(
     // new session.
     session.end().await;
 
-    let discovered = match take_discovered(&state, &payload.address).await {
+    let discovered = match take_discovered(&state, &address).await {
         Ok(Some(discovered)) => discovered,
         Ok(None) => {
             return (
@@ -528,8 +539,11 @@ async fn connect_device(
 
 /// POST /api/disconnect -- disconnect from the current device.
 async fn disconnect_device(State(state): State<AppState>) -> impl IntoResponse {
-    state.session().await.end().await;
-    Json(DeviceStateResponse::disconnected()).into_response()
+    run_to_end(async move {
+        state.session().await.end().await;
+        Json(DeviceStateResponse::disconnected()).into_response()
+    })
+    .await
 }
 
 /// POST /api/volume -- set volume level (0-36).
@@ -748,6 +762,31 @@ fn unknown_name(kind: &str, value: &str) -> axum::response::Response {
         })),
     )
         .into_response()
+}
+
+/// Run a scan, a connect, or a disconnect sequence to its end, then reply
+/// with its result.
+///
+/// The server drops the future of a handler when its client goes away. A
+/// sequence that stops at an await in this way can leave a BLE link with no
+/// session, or an adapter scan that stays on. A task has no such stop, so
+/// the sequence continues with no client.
+async fn run_to_end<F>(sequence: F) -> axum::response::Response
+where
+    F: Future<Output = axum::response::Response> + Send + 'static,
+{
+    match tokio::spawn(sequence).await {
+        Ok(response) => response,
+        // The task of the sequence panicked.
+        Err(e) => {
+            tracing::error!(error = %e, "A BLE sequence stopped before its end");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": "Internal error" })),
+            )
+                .into_response()
+        }
+    }
 }
 
 /// Take the device session, run an async operation, and return the updated state.
