@@ -16,6 +16,9 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 libstealthtech-protocol.workspace = true
 wasm-bindgen.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-uuid = { workspace = true, features = ["js"] }
+uuid.workspace = true
+
+# `make wasm` builds with the `wasm-release` profile of the workspace.
+# wasm-pack reads the settings of each profile that is not its own from `custom`.
+[package.metadata.wasm-pack.profile.custom]
+wasm-opt = ["-O"]

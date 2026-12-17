@@ -69,7 +69,7 @@ bridge:
 
 # WASM
 wasm:
-	wasm-pack build rust/wasm --target web --out-dir ../../pkg/
+	wasm-pack build rust/wasm --target web --profile wasm-release --out-dir ../../pkg/
 
 # WASM -- copy pkg into static dir for embedding
 wasm-embed: wasm

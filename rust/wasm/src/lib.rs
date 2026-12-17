@@ -1,25 +1,26 @@
 //! WebAssembly bindings for the StealthTech BLE protocol.
 //!
-//! This crate wraps [`libstealthtech_protocol`] types for use from
-//! JavaScript/TypeScript via `wasm-bindgen`. It provides:
+//! This crate gives the web page the protocol of [`libstealthtech_protocol`]
+//! through `wasm-bindgen`. Each value that crosses the boundary has a type,
+//! so the page builds no JSON and parses none:
 //!
-//! - Protocol constant exports (volume/bass/treble limits)
-//! - Command encoding (JSON in, UUID + bytes out)
-//! - Response decoding (UUID + bytes in, JSON out)
-//! - Device state tracking via [`WasmDeviceState`]
-//! - Characteristic UUID accessors
+//! - The limit of each level
+//! - The UUIDs of the service and of the notification characteristic
+//! - Command encoding: an action and a value in, the target characteristic
+//!   and the bytes out
+//! - Device state through [`WasmDeviceState`]: notification bytes in, typed
+//!   getters out
 
-use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
-use libstealthtech_protocol::DeviceState;
 use libstealthtech_protocol::characteristics::{
-    CHAR_AUDIO_PATH, CHAR_COVERING, CHAR_DEVICE_INFO, CHAR_EQ_CONTROL, CHAR_OTA,
-    CHAR_PLAYER_CONTROL, CHAR_SOURCE, CHAR_SYSTEM_LAYOUT, CHAR_UPSTREAM, CHAR_USER_SETTING,
-    LATEST_DSP_VERSION, LATEST_EQ_VERSION, LATEST_MCU_VERSION, MAX_BALANCE, MAX_BASS,
-    MAX_CENTER_VOLUME, MAX_REAR_VOLUME, MAX_TREBLE, MAX_VOLUME, SERVICE_STEALTHTECH,
+    CHAR_UPSTREAM, FirmwareComponentVersion, LATEST_DSP_VERSION, LATEST_EQ_VERSION,
+    LATEST_MCU_VERSION, MAX_BALANCE, MAX_BASS, MAX_CENTER_VOLUME, MAX_REAR_VOLUME, MAX_TREBLE,
+    MAX_VOLUME, SERVICE_STEALTHTECH,
 };
-use libstealthtech_protocol::commands::{Command, ConfigShape, Input, Response, SoundMode};
+use libstealthtech_protocol::{
+    ActionValue, Command, DeviceState, Input, Packet, ProtocolError, Response, SoundMode,
+};
 
 // ============================================================================
 // Protocol constants
@@ -77,273 +78,133 @@ pub fn upstream_char_uuid() -> String {
     CHAR_UPSTREAM.to_string()
 }
 
-/// Get all characteristic UUIDs as a JSON map.
-///
-/// Returns a JSON object mapping human-readable names to UUID strings:
-/// ```json
-/// {
-///   "service": "65786365-...",
-///   "upstream": "65786365-...",
-///   "device_info": "65786365-...",
-///   ...
-/// }
-/// ```
-#[wasm_bindgen]
-pub fn characteristic_uuids() -> String {
-    let map = json!({
-        "service": SERVICE_STEALTHTECH.to_string(),
-        "upstream": CHAR_UPSTREAM.to_string(),
-        "device_info": CHAR_DEVICE_INFO.to_string(),
-        "eq_control": CHAR_EQ_CONTROL.to_string(),
-        "audio_path": CHAR_AUDIO_PATH.to_string(),
-        "player_control": CHAR_PLAYER_CONTROL.to_string(),
-        "system_layout": CHAR_SYSTEM_LAYOUT.to_string(),
-        "source": CHAR_SOURCE.to_string(),
-        "covering": CHAR_COVERING.to_string(),
-        "user_setting": CHAR_USER_SETTING.to_string(),
-        "ota": CHAR_OTA.to_string(),
-    });
-    map.to_string()
-}
-
 // ============================================================================
 // Command encoding
 // ============================================================================
 
-/// Encode a command to bytes for BLE transmission.
-///
-/// Takes a JSON command description and returns the target characteristic UUID
-/// and byte payload as JSON.
-///
-/// # Input format (JSON string)
-///
-/// ```text
-/// {"SetVolume": 18}
-/// {"SetBass": 10}
-/// {"SetTreble": 15}
-/// {"SetCenterVolume": 20}
-/// {"SetRearChannelVolume": 25}
-/// {"SetMute": true}
-/// {"SetQuietCouch": false}
-/// {"SetSoundMode": "Movies"}
-/// {"SetBalance": 50}
-/// {"SetPower": true}
-/// {"SetInput": "HdmiArc"}
-/// {"SetFabric": 2}
-/// {"SetConfigShape": "LShape"}
-/// {"SetArmType": 1}
-/// {"SetPlayPause": 1}
-/// {"SetSkip": 0}
-/// "GetState"
-/// "GetFirmwareVersion"
-/// ```
-///
-/// # Returns
-///
-/// JSON string: `{"uuid": "65786365-...", "data": [170, 3, 2, 1, 18]}`
+/// One encoded command: the characteristic that takes the write, and the
+/// bytes to write.
 #[wasm_bindgen]
-pub fn encode_command(cmd_json: &str) -> Result<String, JsError> {
-    let cmd = parse_command(cmd_json)?;
-    let (uuid, data) = cmd.encode().map_err(|e| JsError::new(&e.to_string()))?;
-    let result = json!({
-        "uuid": uuid.to_string(),
-        "data": data,
-    });
-    Ok(result.to_string())
+pub struct EncodedCommand {
+    characteristic: uuid::Uuid,
+    packet: Packet,
 }
 
-/// Parse a JSON string into a `Command` variant.
-fn parse_command(cmd_json: &str) -> Result<Command, JsError> {
-    let value: Value =
-        serde_json::from_str(cmd_json).map_err(|e| JsError::new(&format!("invalid JSON: {e}")))?;
+#[wasm_bindgen]
+impl EncodedCommand {
+    /// The UUID of the characteristic that takes the write.
+    #[wasm_bindgen(getter)]
+    pub fn characteristic(&self) -> String {
+        self.characteristic.to_string()
+    }
 
-    match &value {
-        // Unit variants: "GetState", "GetFirmwareVersion"
-        Value::String(s) => match s.as_str() {
-            "GetState" => Ok(Command::GetState),
-            "GetFirmwareVersion" => Ok(Command::GetFirmwareVersion),
-            other => Err(JsError::new(&format!("unknown command string: {other}"))),
-        },
-
-        // Object variants: {"SetVolume": 18}, {"SetInput": "HdmiArc"}, etc.
-        Value::Object(map) => {
-            if map.len() != 1 {
-                return Err(JsError::new("command object must have exactly one key"));
-            }
-            let (key, val) = map.iter().next().unwrap();
-            match key.as_str() {
-                "SetVolume" => {
-                    let v = val_to_u8(val, "SetVolume")?;
-                    Ok(Command::SetVolume(v))
-                }
-                "SetBass" => {
-                    let v = val_to_u8(val, "SetBass")?;
-                    Ok(Command::SetBass(v))
-                }
-                "SetTreble" => {
-                    let v = val_to_u8(val, "SetTreble")?;
-                    Ok(Command::SetTreble(v))
-                }
-                "SetCenterVolume" => {
-                    let v = val_to_u8(val, "SetCenterVolume")?;
-                    Ok(Command::SetCenterVolume(v))
-                }
-                "SetRearChannelVolume" => {
-                    let v = val_to_u8(val, "SetRearChannelVolume")?;
-                    Ok(Command::SetRearChannelVolume(v))
-                }
-                "SetMute" => {
-                    let b = val_to_bool(val, "SetMute")?;
-                    Ok(Command::SetMute(b))
-                }
-                "SetQuietCouch" => {
-                    let b = val_to_bool(val, "SetQuietCouch")?;
-                    Ok(Command::SetQuietCouch(b))
-                }
-                "SetSoundMode" => {
-                    let mode = val_to_sound_mode(val)?;
-                    Ok(Command::SetSoundMode(mode))
-                }
-                "SetBalance" => {
-                    let v = val_to_u8(val, "SetBalance")?;
-                    Ok(Command::SetBalance(v))
-                }
-                "SetPower" => {
-                    let b = val_to_bool(val, "SetPower")?;
-                    Ok(Command::SetPower(b))
-                }
-                "SetInput" => {
-                    let input = val_to_input(val)?;
-                    Ok(Command::SetInput(input))
-                }
-                "SetFabric" => {
-                    let v = val_to_u8(val, "SetFabric")?;
-                    Ok(Command::SetFabric(v))
-                }
-                "SetConfigShape" => {
-                    let shape = val_to_config_shape(val)?;
-                    Ok(Command::SetConfigShape(shape))
-                }
-                "SetArmType" => {
-                    let v = val_to_u8(val, "SetArmType")?;
-                    Ok(Command::SetArmType(v))
-                }
-                "SetPlayPause" => {
-                    let v = val_to_u8(val, "SetPlayPause")?;
-                    Ok(Command::SetPlayPause(v))
-                }
-                "SetSkip" => {
-                    let v = val_to_u8(val, "SetSkip")?;
-                    Ok(Command::SetSkip(v))
-                }
-                other => Err(JsError::new(&format!("unknown command key: {other}"))),
-            }
-        }
-
-        _ => Err(JsError::new("command must be a JSON string or object")),
+    /// The bytes to write.
+    #[wasm_bindgen(getter)]
+    pub fn data(&self) -> Vec<u8> {
+        self.packet.to_vec()
     }
 }
 
-/// Extract a `u8` from a JSON value.
-fn val_to_u8(val: &Value, field: &str) -> Result<u8, JsError> {
-    val.as_u64()
-        .and_then(|n| u8::try_from(n).ok())
-        .ok_or_else(|| JsError::new(&format!("{field} requires a u8 integer value")))
-}
-
-/// Extract a `bool` from a JSON value.
-fn val_to_bool(val: &Value, field: &str) -> Result<bool, JsError> {
-    val.as_bool()
-        .ok_or_else(|| JsError::new(&format!("{field} requires a boolean value")))
-}
-
-/// Parse a `SoundMode` from a JSON string value.
-fn val_to_sound_mode(val: &Value) -> Result<SoundMode, JsError> {
-    let s = val
-        .as_str()
-        .ok_or_else(|| JsError::new("SetSoundMode requires a string value"))?;
-    match s {
-        "Movies" => Ok(SoundMode::Movies),
-        "Music" => Ok(SoundMode::Music),
-        "Tv" => Ok(SoundMode::Tv),
-        "News" => Ok(SoundMode::News),
-        "Manual" => Ok(SoundMode::Manual),
-        other => Err(JsError::new(&format!(
-            "unknown sound mode: {other} (expected Movies, Music, Tv, News, or Manual)"
-        ))),
+impl EncodedCommand {
+    fn of(command: &Command) -> Result<Self, ProtocolError> {
+        let (characteristic, packet) = command.encode_packet()?;
+        Ok(Self {
+            characteristic,
+            packet,
+        })
     }
 }
 
-/// Parse an `Input` from a JSON string value.
-fn val_to_input(val: &Value) -> Result<Input, JsError> {
-    let s = val
-        .as_str()
-        .ok_or_else(|| JsError::new("SetInput requires a string value"))?;
-    match s {
-        "HdmiArc" => Ok(Input::HdmiArc),
-        "Bluetooth" => Ok(Input::Bluetooth),
-        "Aux" => Ok(Input::Aux),
-        "Optical" => Ok(Input::Optical),
-        other => Err(JsError::new(&format!(
-            "unknown input: {other} (expected HdmiArc, Bluetooth, Aux, or Optical)"
-        ))),
-    }
+/// Encode the command of a control action of the page.
+///
+/// `action` is a name from [`Command::from_action`], for example `volume`
+/// or `input`. `value` is a number for a level, a boolean for a switch, or
+/// a string for a name.
+#[wasm_bindgen]
+pub fn encode_command(action: &str, value: JsValue) -> Result<EncodedCommand, JsError> {
+    let name;
+    let value = if let Some(on) = value.as_bool() {
+        ActionValue::Switch(on)
+    } else if let Some(number) = value.as_f64() {
+        ActionValue::Level(level(action, number)?)
+    } else if let Some(text) = value.as_string() {
+        name = text;
+        ActionValue::Name(&name)
+    } else {
+        return Err(ProtocolError::WrongValueType(action.to_string()).into());
+    };
+    Ok(encode_action(action, value)?)
 }
 
-/// Parse a `ConfigShape` from a JSON string value.
-fn val_to_config_shape(val: &Value) -> Result<ConfigShape, JsError> {
-    let s = val
-        .as_str()
-        .ok_or_else(|| JsError::new("SetConfigShape requires a string value"))?;
-    match s {
-        "Straight" => Ok(ConfigShape::Straight),
-        "LShape" => Ok(ConfigShape::LShape),
-        "UShape" => Ok(ConfigShape::UShape),
-        "Pit" => Ok(ConfigShape::Pit),
-        other => Err(JsError::new(&format!(
-            "unknown config shape: {other} (expected Straight, LShape, UShape, or Pit)"
-        ))),
+/// Encode the request for the full state of the device.
+///
+/// The answer arrives as notifications.
+#[wasm_bindgen]
+pub fn encode_state_request() -> Result<EncodedCommand, JsError> {
+    Ok(EncodedCommand::of(&Command::GetState)?)
+}
+
+/// Encode the request for the firmware versions of the device.
+///
+/// The answer arrives as notifications.
+#[wasm_bindgen]
+pub fn encode_firmware_version_request() -> Result<EncodedCommand, JsError> {
+    Ok(EncodedCommand::of(&Command::GetFirmwareVersion)?)
+}
+
+/// Encode the command of a control action.
+fn encode_action(action: &str, value: ActionValue<'_>) -> Result<EncodedCommand, ProtocolError> {
+    EncodedCommand::of(&Command::from_action(action, value)?)
+}
+
+/// The level that a JavaScript number gives for `action`.
+///
+/// A level is a whole number from 0 to 255. The encoding checks the range
+/// of each control.
+fn level(action: &str, number: f64) -> Result<u8, ProtocolError> {
+    if number.fract() != 0.0 {
+        return Err(ProtocolError::WrongValueType(action.to_string()));
     }
+    if !(0.0..=255.0).contains(&number) {
+        return Err(ProtocolError::OutOfRange {
+            value: number as i32,
+            min: 0,
+            max: 255,
+        });
+    }
+    Ok(number as u8)
 }
 
 // ============================================================================
-// Response decoding
+// Firmware components
 // ============================================================================
 
-/// Decode a BLE notification into a typed response.
+/// The latest known version of a firmware component, for example `v1.71`.
 ///
-/// Takes the characteristic UUID string and raw notification bytes, and returns
-/// a JSON description of the decoded response.
-///
-/// # Returns
-///
-/// JSON string like:
-/// ```text
-/// {"Volume": 18}
-/// {"CurrentInput": "HdmiArc"}
-/// {"Power": true}
-/// {"FirmwareVersion": {"fw_type": 1, "major": 1, "minor": 71}}
-/// {"Unknown": {"uuid": "65786365-...", "data": [204, 5, 170]}}
-/// ```
+/// `component` is the protocol code of the component: 1 is the MCU, 2 is
+/// the DSP, and 3 is the EQ.
 #[wasm_bindgen]
-pub fn decode_response(uuid_str: &str, data: &[u8]) -> Result<String, JsError> {
-    let uuid =
-        uuid::Uuid::parse_str(uuid_str).map_err(|e| JsError::new(&format!("invalid UUID: {e}")))?;
+pub fn firmware_latest(component: u8) -> Option<String> {
+    latest_version(component).map(|version| version.to_string())
+}
 
-    let response = Response::decode(uuid, data);
-    let json = serde_json::to_string(&response)
-        .map_err(|e| JsError::new(&format!("serialize error: {e}")))?;
-    Ok(json)
+fn latest_version(component: u8) -> Option<FirmwareComponentVersion> {
+    match component {
+        1 => Some(LATEST_MCU_VERSION),
+        2 => Some(LATEST_DSP_VERSION),
+        3 => Some(LATEST_EQ_VERSION),
+        _ => None,
+    }
 }
 
 // ============================================================================
 // DeviceState wrapper
 // ============================================================================
 
-/// Tracked device state, updated by applying decoded responses.
+/// Tracked device state, updated from the notifications of the device.
 ///
-/// Create a new instance, then call `apply_response()` with JSON from
-/// `decode_response()` to keep it in sync with the physical device.
+/// Create a new instance, then call `apply_notification()` with the bytes of
+/// each notification to keep it in sync with the physical device.
 #[wasm_bindgen]
 pub struct WasmDeviceState {
     inner: DeviceState,
@@ -365,21 +226,16 @@ impl WasmDeviceState {
         }
     }
 
-    /// Update state from a decoded response JSON string.
+    /// Update the state from the bytes of one notification of the UpStream
+    /// characteristic.
     ///
-    /// Accepts the same JSON format returned by `decode_response()`.
-    /// Returns an error if the JSON does not match a valid `Response` variant.
-    pub fn apply_response(&mut self, response_json: &str) -> Result<(), JsError> {
-        let response: Response = serde_json::from_str(response_json)
-            .map_err(|e| JsError::new(&format!("invalid response JSON: {e}")))?;
+    /// Returns the text of the notification for the log, for example
+    /// `Volume: 18/36`. This is the text that the server sends for the same
+    /// notification.
+    pub fn apply_notification(&mut self, data: &[u8]) -> String {
+        let response = Response::decode(CHAR_UPSTREAM, data);
         self.inner.apply_response(&response);
-        Ok(())
-    }
-
-    /// Get the full device state as a JSON string.
-    pub fn to_json(&self) -> Result<String, JsError> {
-        serde_json::to_string(&self.inner)
-            .map_err(|e| JsError::new(&format!("serialization error: {e}")))
+        response.to_string()
     }
 
     /// Get the current volume level, if known.
@@ -473,54 +329,38 @@ impl WasmDeviceState {
         self.inner.firmware_version.clone()
     }
 
-    /// Get firmware status as a JSON string.
+    /// Get the version that the device reported for a firmware component,
+    /// for example `v1.71`.
     ///
-    /// Returns a JSON object with per-component versions, latest known
-    /// versions, and whether an update is available:
-    /// ```json
-    /// {
-    ///   "mcu": {"current": "v1.71", "latest": "v1.71", "up_to_date": true},
-    ///   "dsp": {"current": "v1.68", "latest": "v1.68", "up_to_date": true},
-    ///   "eq": {"current": "v1.23", "latest": "v1.23", "up_to_date": true},
-    ///   "update_available": false
-    /// }
-    /// ```
-    pub fn firmware_status(&self) -> Option<String> {
-        if self.inner.mcu_version.is_none()
-            && self.inner.dsp_version.is_none()
-            && self.inner.eq_version.is_none()
-        {
-            return None;
+    /// `component` is the protocol code of the component: 1 is the MCU, 2
+    /// is the DSP, and 3 is the EQ.
+    pub fn firmware_current(&self, component: u8) -> Option<String> {
+        self.component_version(component)
+            .map(|version| version.to_string())
+    }
+
+    /// Get whether a firmware component is at its latest known version, if
+    /// the device reported its version.
+    pub fn firmware_up_to_date(&self, component: u8) -> Option<bool> {
+        let current = self.component_version(component)?;
+        Some(current.is_at_least(&latest_version(component)?))
+    }
+
+    /// Get whether a firmware component is older than its latest known
+    /// version. This is `None` until the device reports a version.
+    pub fn firmware_update_available(&self) -> Option<bool> {
+        self.inner.firmware_update_available()
+    }
+}
+
+impl WasmDeviceState {
+    fn component_version(&self, component: u8) -> Option<FirmwareComponentVersion> {
+        match component {
+            1 => self.inner.mcu_version,
+            2 => self.inner.dsp_version,
+            3 => self.inner.eq_version,
+            _ => None,
         }
-
-        let component =
-            |current: Option<
-                libstealthtech_protocol::characteristics::FirmwareComponentVersion,
-            >,
-             latest: &libstealthtech_protocol::characteristics::FirmwareComponentVersion|
-             -> Value {
-                match current {
-                    Some(v) => json!({
-                        "current": format!("{v}"),
-                        "latest": format!("{latest}"),
-                        "up_to_date": v.is_at_least(latest),
-                    }),
-                    None => json!({
-                        "current": null,
-                        "latest": format!("{latest}"),
-                        "up_to_date": null,
-                    }),
-                }
-            };
-
-        let status = json!({
-            "mcu": component(self.inner.mcu_version, &LATEST_MCU_VERSION),
-            "dsp": component(self.inner.dsp_version, &LATEST_DSP_VERSION),
-            "eq": component(self.inner.eq_version, &LATEST_EQ_VERSION),
-            "update_available": self.inner.firmware_update_available().unwrap_or(false),
-        });
-
-        Some(status.to_string())
     }
 }
 
@@ -531,6 +371,13 @@ impl WasmDeviceState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ActionValue::{Level, Name, Switch};
+
+    /// The bytes of one status notification: `CC 05 AA 00 <code> <value>`,
+    /// with the response codes of `docs/protocol-mapping.md`.
+    fn status(code: u8, value: u8) -> [u8; 6] {
+        [0xCC, 0x05, 0xAA, 0x00, code, value]
+    }
 
     // --- Constant exports ---
 
@@ -559,41 +406,23 @@ mod tests {
         assert!(uuid::Uuid::parse_str(&uuid_str).is_ok());
     }
 
-    #[test]
-    fn characteristic_uuids_returns_valid_json() {
-        let json_str = characteristic_uuids();
-        let value: Value = serde_json::from_str(&json_str).unwrap();
-        let obj = value.as_object().unwrap();
-        assert!(obj.contains_key("service"));
-        assert!(obj.contains_key("upstream"));
-        assert!(obj.contains_key("device_info"));
-        assert!(obj.contains_key("eq_control"));
-        assert!(obj.contains_key("audio_path"));
-        assert!(obj.contains_key("player_control"));
-        assert!(obj.contains_key("system_layout"));
-        assert!(obj.contains_key("source"));
-        assert!(obj.contains_key("covering"));
-        assert!(obj.contains_key("user_setting"));
-        assert!(obj.contains_key("ota"));
-    }
-
     // --- Command encoding ---
 
     #[test]
     fn encode_set_volume_command() {
-        let result = encode_command(r#"{"SetVolume": 18}"#).unwrap();
-        let parsed: Value = serde_json::from_str(&result).unwrap();
-        assert!(parsed.get("uuid").is_some());
-        let data = parsed["data"].as_array().unwrap();
+        let command = encode_action("volume", Level(18)).unwrap();
+        assert_eq!(
+            command.characteristic(),
+            "65786365-6c70-6f69-6e74-2e636f6d0003"
+        );
+        let data = command.data();
         assert_eq!(data[0], 0xAA);
         assert_eq!(data[4], 18);
     }
 
     #[test]
     fn encode_set_input_command() {
-        let result = encode_command(r#"{"SetInput": "HdmiArc"}"#).unwrap();
-        let parsed: Value = serde_json::from_str(&result).unwrap();
-        let data = parsed["data"].as_array().unwrap();
+        let data = encode_action("input", Name("hdmi")).unwrap().data();
         assert_eq!(data[0], 0xAA);
         assert_eq!(data[1], 0x07); // Source cmd_id
         assert_eq!(data[2], 0); // HdmiArc = 0
@@ -601,18 +430,14 @@ mod tests {
 
     #[test]
     fn encode_set_sound_mode_command() {
-        let result = encode_command(r#"{"SetSoundMode": "Movies"}"#).unwrap();
-        let parsed: Value = serde_json::from_str(&result).unwrap();
-        let data = parsed["data"].as_array().unwrap();
+        let data = encode_action("mode", Name("movies")).unwrap().data();
         assert_eq!(data[0], 0xAA);
         assert_eq!(data[2], 7); // Movies write byte = 7
     }
 
     #[test]
     fn encode_get_state_command() {
-        let result = encode_command(r#""GetState""#).unwrap();
-        let parsed: Value = serde_json::from_str(&result).unwrap();
-        let data = parsed["data"].as_array().unwrap();
+        let data = encode_state_request().ok().unwrap().data();
         assert_eq!(data[0], 0xAA);
         assert_eq!(data[1], 0x01);
         assert_eq!(data[2], 0x01);
@@ -621,9 +446,7 @@ mod tests {
 
     #[test]
     fn encode_get_firmware_version_command() {
-        let result = encode_command(r#""GetFirmwareVersion""#).unwrap();
-        let parsed: Value = serde_json::from_str(&result).unwrap();
-        let data = parsed["data"].as_array().unwrap();
+        let data = encode_firmware_version_request().ok().unwrap().data();
         assert_eq!(data[0], 0xAA);
         assert_eq!(data[1], 0x01);
         assert_eq!(data[2], 0x01);
@@ -632,108 +455,116 @@ mod tests {
 
     #[test]
     fn encode_set_mute_command() {
-        let result = encode_command(r#"{"SetMute": true}"#).unwrap();
-        let parsed: Value = serde_json::from_str(&result).unwrap();
-        let data = parsed["data"].as_array().unwrap();
+        let data = encode_action("mute", Switch(true)).unwrap().data();
         assert_eq!(data[4], 1);
     }
 
     #[test]
     fn encode_set_power_command() {
-        let result = encode_command(r#"{"SetPower": false}"#).unwrap();
-        let parsed: Value = serde_json::from_str(&result).unwrap();
-        let data = parsed["data"].as_array().unwrap();
+        let data = encode_action("power", Switch(false)).unwrap().data();
         assert_eq!(data[4], 0);
     }
 
     #[test]
     fn encode_set_config_shape_command() {
-        let result = encode_command(r#"{"SetConfigShape": "UShape"}"#).unwrap();
-        let parsed: Value = serde_json::from_str(&result).unwrap();
-        let data = parsed["data"].as_array().unwrap();
+        let data = encode_action("config-shape", Name("ushape"))
+            .unwrap()
+            .data();
         assert_eq!(data[2], 2); // UShape = 2
     }
 
-    // Error-path tests require JsError which is only available on wasm32 targets.
     #[test]
-    #[cfg(target_arch = "wasm32")]
-    fn encode_invalid_json_returns_error() {
-        assert!(encode_command("not valid json").is_err());
-    }
-
-    #[test]
-    #[cfg(target_arch = "wasm32")]
     fn encode_unknown_command_returns_error() {
-        assert!(encode_command(r#""UnknownCommand""#).is_err());
+        let error = encode_action("warp", Level(1)).err().unwrap();
+        assert_eq!(error.to_string(), "Unknown action: warp");
     }
 
     #[test]
-    #[cfg(target_arch = "wasm32")]
     fn encode_volume_out_of_range_returns_error() {
-        assert!(encode_command(r#"{"SetVolume": 255}"#).is_err());
+        let error = encode_action("volume", Level(255)).err().unwrap();
+        assert_eq!(error.to_string(), "Value out of range: 255 not in [0, 36]");
     }
 
     #[test]
-    #[cfg(target_arch = "wasm32")]
     fn encode_wrong_value_type_returns_error() {
-        assert!(encode_command(r#"{"SetVolume": "loud"}"#).is_err());
+        let error = encode_action("volume", Name("loud")).err().unwrap();
+        assert_eq!(
+            error.to_string(),
+            "The value of action volume has the wrong type"
+        );
     }
 
-    // --- Response decoding ---
+    #[test]
+    fn a_level_is_a_whole_number_from_0_to_255() {
+        assert_eq!(level("volume", 18.0).unwrap(), 18);
+        assert_eq!(level("volume", 255.0).unwrap(), 255);
+        assert_eq!(
+            level("volume", 300.0).unwrap_err().to_string(),
+            "Value out of range: 300 not in [0, 255]"
+        );
+        assert_eq!(
+            level("volume", -1.0).unwrap_err().to_string(),
+            "Value out of range: -1 not in [0, 255]"
+        );
+        assert_eq!(
+            level("volume", 1.5).unwrap_err().to_string(),
+            "The value of action volume has the wrong type"
+        );
+        assert_eq!(
+            level("volume", f64::NAN).unwrap_err().to_string(),
+            "The value of action volume has the wrong type"
+        );
+    }
+
+    // --- Notifications ---
 
     #[test]
     fn decode_volume_response() {
-        let uuid_str = CHAR_UPSTREAM.to_string();
+        let mut state = WasmDeviceState::new();
         let data: Vec<u8> = vec![0xCC, 0x05, 0xAA, 0x00, 0x01, 18];
-        let result = decode_response(&uuid_str, &data).unwrap();
-        let parsed: Value = serde_json::from_str(&result).unwrap();
-        assert_eq!(parsed["Volume"], 18);
+        let text = state.apply_notification(&data);
+        assert_eq!(state.volume(), Some(18));
+        assert_eq!(text, "Volume: 18/36");
     }
 
     #[test]
     fn decode_input_response() {
-        let uuid_str = CHAR_UPSTREAM.to_string();
+        let mut state = WasmDeviceState::new();
         let data: Vec<u8> = vec![0xCC, 0x05, 0xAA, 0x00, 0x09, 0]; // Source=HdmiArc
-        let result = decode_response(&uuid_str, &data).unwrap();
-        let parsed: Value = serde_json::from_str(&result).unwrap();
-        assert_eq!(parsed["CurrentInput"], "HdmiArc");
+        state.apply_notification(&data);
+        assert_eq!(state.input(), Some("HdmiArc".to_string()));
     }
 
     #[test]
     fn decode_power_response() {
-        let uuid_str = CHAR_UPSTREAM.to_string();
+        let mut state = WasmDeviceState::new();
         // Power: 0 = ON (inverted)
         let data: Vec<u8> = vec![0xCC, 0x05, 0xAA, 0x00, 0x0A, 0];
-        let result = decode_response(&uuid_str, &data).unwrap();
-        let parsed: Value = serde_json::from_str(&result).unwrap();
-        assert_eq!(parsed["Power"], true);
+        state.apply_notification(&data);
+        assert_eq!(state.power(), Some(true));
     }
 
     #[test]
     fn decode_firmware_version_response() {
-        let uuid_str = CHAR_UPSTREAM.to_string();
+        let mut state = WasmDeviceState::new();
         let data: Vec<u8> = vec![0xCC, 0x06, 0xAA, 0x01, 0x03, 0x01, 0x01, 0x47];
-        let result = decode_response(&uuid_str, &data).unwrap();
-        let parsed: Value = serde_json::from_str(&result).unwrap();
-        let fw = parsed["FirmwareVersion"].as_object().unwrap();
-        assert_eq!(fw["fw_type"], 1);
-        assert_eq!(fw["major"], 1);
-        assert_eq!(fw["minor"], 0x47);
+        let text = state.apply_notification(&data);
+        assert_eq!(state.firmware_version(), Some("MCU v1.71".to_string()));
+        assert_eq!(state.firmware_current(1), Some("v1.71".to_string()));
+        assert_eq!(text, "Firmware MCU: v1.71");
     }
 
     #[test]
     fn decode_unknown_response() {
-        let uuid_str = CHAR_UPSTREAM.to_string();
+        let mut state = WasmDeviceState::new();
         let data: Vec<u8> = vec![0xCC, 0x05, 0xAA];
-        let result = decode_response(&uuid_str, &data).unwrap();
-        let parsed: Value = serde_json::from_str(&result).unwrap();
-        assert!(parsed.get("Unknown").is_some());
-    }
-
-    #[test]
-    #[cfg(target_arch = "wasm32")]
-    fn decode_invalid_uuid_returns_error() {
-        assert!(decode_response("not-a-uuid", &[0xCC, 0x05, 0xAA, 0x00]).is_err());
+        let text = state.apply_notification(&data);
+        assert_eq!(
+            text,
+            "Unknown [65786365-6c70-6f69-6e74-2e636f6d0001]: cc05aa"
+        );
+        // No fields should be set
+        assert_eq!(state.volume(), None);
     }
 
     // --- WasmDeviceState ---
@@ -748,27 +579,17 @@ mod tests {
         assert_eq!(state.power(), None);
         assert_eq!(state.input(), None);
         assert_eq!(state.sound_mode(), None);
-    }
-
-    #[test]
-    fn device_state_apply_volume() {
-        let mut state = WasmDeviceState::new();
-        state.apply_response(r#"{"Volume": 18}"#).unwrap();
-        assert_eq!(state.volume(), Some(18));
+        assert_eq!(state.firmware_update_available(), None);
     }
 
     #[test]
     fn device_state_apply_multiple_responses() {
         let mut state = WasmDeviceState::new();
-        state.apply_response(r#"{"Volume": 18}"#).unwrap();
-        state.apply_response(r#"{"Bass": 10}"#).unwrap();
-        state.apply_response(r#"{"Power": true}"#).unwrap();
-        state
-            .apply_response(r#"{"CurrentInput": "Bluetooth"}"#)
-            .unwrap();
-        state
-            .apply_response(r#"{"CurrentSoundMode": "Movies"}"#)
-            .unwrap();
+        state.apply_notification(&status(0x01, 18)); // Volume
+        state.apply_notification(&status(0x04, 10)); // Bass
+        state.apply_notification(&status(0x0A, 0)); // Power: 0 = ON
+        state.apply_notification(&status(0x09, 1)); // Source: 1 = Bluetooth
+        state.apply_notification(&status(0x0B, 0)); // Preset: 0 = Movies
 
         assert_eq!(state.volume(), Some(18));
         assert_eq!(state.bass(), Some(10));
@@ -780,43 +601,32 @@ mod tests {
     #[test]
     fn device_state_apply_mute_and_quiet() {
         let mut state = WasmDeviceState::new();
-        state.apply_response(r#"{"MuteState": true}"#).unwrap();
-        state.apply_response(r#"{"QuietMode": false}"#).unwrap();
+        state.apply_notification(&status(0x05, 1)); // Mute on
+        state.apply_notification(&status(0x06, 0)); // Quiet mode off
 
         assert_eq!(state.mute(), Some(true));
         assert_eq!(state.quiet_couch(), Some(false));
     }
 
     #[test]
-    fn device_state_apply_firmware_version() {
-        let mut state = WasmDeviceState::new();
-        state
-            .apply_response(r#"{"FirmwareVersion": {"fw_type": 1, "major": 1, "minor": 71}}"#)
-            .unwrap();
-        assert_eq!(state.firmware_version(), Some("MCU v1.71".to_string()));
-    }
-
-    #[test]
     fn device_state_apply_subwoofer() {
         let mut state = WasmDeviceState::new();
-        state
-            .apply_response(r#"{"SubwooferConnected": true}"#)
-            .unwrap();
+        state.apply_notification(&status(0x0E, 1));
         assert_eq!(state.subwoofer_connected(), Some(true));
     }
 
     #[test]
     fn device_state_apply_rear_volume() {
         let mut state = WasmDeviceState::new();
-        state.apply_response(r#"{"RearVolume": 20}"#).unwrap();
+        state.apply_notification(&status(0x0F, 20));
         assert_eq!(state.rear_channel_volume(), Some(20));
     }
 
     #[test]
     fn device_state_apply_covering_and_arm() {
         let mut state = WasmDeviceState::new();
-        state.apply_response(r#"{"Covering": 3}"#).unwrap();
-        state.apply_response(r#"{"ArmType": 1}"#).unwrap();
+        state.apply_notification(&status(0x0C, 3));
+        state.apply_notification(&status(0x0D, 1));
         assert_eq!(state.fabric(), Some(3));
         assert_eq!(state.arm_type(), Some(1));
     }
@@ -824,66 +634,47 @@ mod tests {
     #[test]
     fn device_state_apply_layout() {
         let mut state = WasmDeviceState::new();
-        state.apply_response(r#"{"Layout": 2}"#).unwrap();
+        state.apply_notification(&status(0x08, 2));
         assert_eq!(state.config_shape(), Some("U-Shape".to_string()));
     }
 
     #[test]
-    fn device_state_apply_unknown_is_ignored() {
+    fn firmware_status_compares_each_component_with_its_latest_version() {
         let mut state = WasmDeviceState::new();
-        state
-            .apply_response(
-                r#"{"Unknown": {"uuid": "65786365-6c70-6f69-6e74-2e636f6d0001", "data": [1,2,3]}}"#,
-            )
-            .unwrap();
-        // No fields should be set
-        assert_eq!(state.volume(), None);
+        // MCU v1.70, which is older than the latest known v1.71.
+        state.apply_notification(&[0xCC, 0x06, 0xAA, 0x01, 0x03, 0x01, 0x01, 70]);
+        // DSP v1.68, which is the latest known version.
+        state.apply_notification(&[0xCC, 0x06, 0xAA, 0x01, 0x03, 0x02, 0x01, 68]);
+
+        assert_eq!(state.firmware_current(1), Some("v1.70".to_string()));
+        assert_eq!(state.firmware_up_to_date(1), Some(false));
+        assert_eq!(state.firmware_current(2), Some("v1.68".to_string()));
+        assert_eq!(state.firmware_up_to_date(2), Some(true));
+        // The device did not report the EQ version.
+        assert_eq!(state.firmware_current(3), None);
+        assert_eq!(state.firmware_up_to_date(3), None);
+        assert_eq!(state.firmware_update_available(), Some(true));
+
+        assert_eq!(firmware_latest(1), Some("v1.71".to_string()));
+        assert_eq!(firmware_latest(2), Some("v1.68".to_string()));
+        assert_eq!(firmware_latest(3), Some("v1.23".to_string()));
+        assert_eq!(firmware_latest(4), None);
     }
 
-    #[test]
-    fn device_state_to_json_roundtrip() {
-        let mut state = WasmDeviceState::new();
-        state.apply_response(r#"{"Volume": 24}"#).unwrap();
-        state.apply_response(r#"{"Power": true}"#).unwrap();
-
-        let json_str = state.to_json().unwrap();
-        let parsed: Value = serde_json::from_str(&json_str).unwrap();
-        assert_eq!(parsed["volume"], 24);
-        assert_eq!(parsed["power"], true);
-    }
-
-    #[test]
-    #[cfg(target_arch = "wasm32")]
-    fn device_state_apply_invalid_json_returns_error() {
-        let mut state = WasmDeviceState::new();
-        assert!(state.apply_response("not json").is_err());
-    }
-
-    #[test]
-    #[cfg(target_arch = "wasm32")]
-    fn device_state_apply_non_object_returns_error() {
-        let mut state = WasmDeviceState::new();
-        assert!(state.apply_response("42").is_err());
-    }
-
-    // --- Integration: encode then decode ---
+    // --- Integration: encode, then a notification ---
 
     #[test]
     fn roundtrip_encode_decode_state_update() {
         // Encode a SetVolume command
-        let encoded = encode_command(r#"{"SetVolume": 20}"#).unwrap();
-        let enc_parsed: Value = serde_json::from_str(&encoded).unwrap();
-        assert!(enc_parsed.get("uuid").is_some());
-        assert!(enc_parsed.get("data").is_some());
+        let command = encode_action("volume", Level(20)).unwrap();
+        assert_eq!(command.data(), [0xAA, 0x03, 0x02, 0x01, 20]);
 
         // Simulate receiving a volume notification
-        let uuid_str = CHAR_UPSTREAM.to_string();
         let notification_data: Vec<u8> = vec![0xCC, 0x05, 0xAA, 0x00, 0x01, 20];
-        let decoded = decode_response(&uuid_str, &notification_data).unwrap();
 
         // Apply to state
         let mut state = WasmDeviceState::new();
-        state.apply_response(&decoded).unwrap();
+        state.apply_notification(&notification_data);
         assert_eq!(state.volume(), Some(20));
     }
 }

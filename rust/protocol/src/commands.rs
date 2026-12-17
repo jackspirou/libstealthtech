@@ -48,6 +48,12 @@ pub enum ProtocolError {
 
     #[error("Unknown name: {0}")]
     UnknownName(String),
+
+    #[error("Unknown action: {0}")]
+    UnknownAction(String),
+
+    #[error("The value of action {0} has the wrong type")]
+    WrongValueType(String),
 }
 
 // ============================================================================
@@ -309,10 +315,21 @@ impl fmt::Display for ConfigShape {
 // Commands
 // ============================================================================
 
+/// The value that a user interface gives with a control action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionValue<'a> {
+    /// A level or a code, for example a volume.
+    Level(u8),
+    /// An on or off value.
+    Switch(bool),
+    /// A name, for example the name of an input.
+    Name(&'a str),
+}
+
 /// A command to send to the StealthTech center channel.
 ///
 /// Each command encodes to a specific characteristic UUID and byte payload.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     // === Audio Controls (EqControl characteristic, 0003) ===
     /// Set master volume (0-36).
@@ -463,6 +480,46 @@ impl Command {
         };
 
         Ok((uuid, data))
+    }
+
+    /// The command for a control action of a user interface.
+    ///
+    /// The web page and the server name each control with one action name,
+    /// and this is the only table of these names. A level is not checked
+    /// against its range here, because the encoding does that.
+    pub fn from_action(action: &str, value: ActionValue<'_>) -> Result<Self, ProtocolError> {
+        let wrong_type = || ProtocolError::WrongValueType(action.to_string());
+        let level = || match value {
+            ActionValue::Level(level) => Ok(level),
+            _ => Err(wrong_type()),
+        };
+        let switch = || match value {
+            ActionValue::Switch(on) => Ok(on),
+            _ => Err(wrong_type()),
+        };
+        let name = || match value {
+            ActionValue::Name(name) => Ok(name),
+            _ => Err(wrong_type()),
+        };
+
+        Ok(match action {
+            "volume" => Command::SetVolume(level()?),
+            "bass" => Command::SetBass(level()?),
+            "treble" => Command::SetTreble(level()?),
+            "center-volume" => Command::SetCenterVolume(level()?),
+            "rear-volume" => Command::SetRearChannelVolume(level()?),
+            "balance" => Command::SetBalance(level()?),
+            "power" => Command::SetPower(switch()?),
+            "mute" => Command::SetMute(switch()?),
+            // The page names this control `quietCouch`.
+            "quiet-couch" | "quietCouch" => Command::SetQuietCouch(switch()?),
+            "input" => Command::SetInput(name()?.parse()?),
+            "mode" => Command::SetSoundMode(name()?.parse()?),
+            "config-shape" => Command::SetConfigShape(name()?.parse()?),
+            "play-pause" => Command::SetPlayPause(level()?),
+            "skip" => Command::SetSkip(level()?),
+            _ => return Err(ProtocolError::UnknownAction(action.to_string())),
+        })
     }
 }
 
@@ -1174,6 +1231,67 @@ mod tests {
         assert_eq!("hdmi2".parse::<Input>().ok(), None);
         assert_eq!("".parse::<SoundMode>().ok(), None);
         assert_eq!("l shape".parse::<ConfigShape>().ok(), None);
+    }
+
+    // --- Control actions ---
+
+    #[test]
+    fn each_control_action_gives_its_command() {
+        use ActionValue::{Level, Name, Switch};
+
+        let rows = [
+            ("volume", Level(18), Command::SetVolume(18)),
+            ("bass", Level(10), Command::SetBass(10)),
+            ("treble", Level(15), Command::SetTreble(15)),
+            ("center-volume", Level(20), Command::SetCenterVolume(20)),
+            ("rear-volume", Level(25), Command::SetRearChannelVolume(25)),
+            ("balance", Level(50), Command::SetBalance(50)),
+            ("power", Switch(false), Command::SetPower(false)),
+            ("mute", Switch(true), Command::SetMute(true)),
+            ("quiet-couch", Switch(true), Command::SetQuietCouch(true)),
+            ("quietCouch", Switch(false), Command::SetQuietCouch(false)),
+            ("input", Name("hdmi"), Command::SetInput(Input::HdmiArc)),
+            (
+                "mode",
+                Name("movies"),
+                Command::SetSoundMode(SoundMode::Movies),
+            ),
+            (
+                "config-shape",
+                Name("ushape"),
+                Command::SetConfigShape(ConfigShape::UShape),
+            ),
+            ("play-pause", Level(1), Command::SetPlayPause(1)),
+            ("skip", Level(0), Command::SetSkip(0)),
+        ];
+        for (action, value, expected) in rows {
+            assert_eq!(
+                Command::from_action(action, value).unwrap(),
+                expected,
+                "action {action}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_control_action_is_an_error() {
+        let error = Command::from_action("warp", ActionValue::Level(1)).unwrap_err();
+        assert_eq!(error.to_string(), "Unknown action: warp");
+    }
+
+    #[test]
+    fn a_control_action_refuses_a_value_of_the_wrong_type() {
+        let error = Command::from_action("volume", ActionValue::Name("loud")).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "The value of action volume has the wrong type"
+        );
+    }
+
+    #[test]
+    fn a_control_action_refuses_an_unknown_name() {
+        let error = Command::from_action("input", ActionValue::Name("vinyl")).unwrap_err();
+        assert_eq!(error.to_string(), "Unknown name: vinyl");
     }
 
     // --- UUID tests ---

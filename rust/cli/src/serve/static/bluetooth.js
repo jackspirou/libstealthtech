@@ -14,6 +14,13 @@ const SERVICE_UUID = lib.service_uuid();
 const UPSTREAM_UUID = lib.upstream_char_uuid();
 const state = new lib.WasmDeviceState();
 
+// The protocol code of each firmware component, and its latest known version.
+const FIRMWARE_COMPONENTS = { mcu: 1, dsp: 2, eq: 3 };
+const LATEST_FIRMWARE = {};
+for (const key in FIRMWARE_COMPONENTS) {
+    LATEST_FIRMWARE[key] = lib.firmware_latest(FIRMWARE_COMPONENTS[key]);
+}
+
 // ---------- DOM references ----------
 
 const ST = window.StealthTech;
@@ -156,45 +163,6 @@ async function checkPreviousDevices() {
     }
 }
 
-// ---------- Action → BLE command maps ----------
-
-const sliderCommands = {
-    "volume":          "SetVolume",
-    "bass":            "SetBass",
-    "treble":          "SetTreble",
-    "center-volume":   "SetCenterVolume",
-    "rear-volume":     "SetRearChannelVolume",
-    "balance":         "SetBalance",
-};
-
-const toggleCommands = {
-    "power":      "SetPower",
-    "mute":       "SetMute",
-    "quietCouch": "SetQuietCouch",
-};
-
-const inputEnum = {
-    hdmi:      "HdmiArc",
-    bluetooth: "Bluetooth",
-    aux:       "Aux",
-    optical:   "Optical",
-};
-
-const modeEnum = {
-    movies: "Movies",
-    music:  "Music",
-    tv:     "Tv",
-    news:   "News",
-    manual: "Manual",
-};
-
-const shapeEnum = {
-    straight: "Straight",
-    lshape:   "LShape",
-    ushape:   "UShape",
-    pit:      "Pit",
-};
-
 // ---------- BLE GATT setup ----------
 
 async function setupGatt() {
@@ -211,21 +179,26 @@ async function setupGatt() {
 }
 
 async function requestInitialState() {
-    await sendCommand('"GetState"');
-    await sendCommand('"GetFirmwareVersion"');
+    await write(lib.encode_state_request);
+    await write(lib.encode_firmware_version_request);
 }
 
 // ---------- BLE write queue ----------
 
 let writeQueue = Promise.resolve();
 
-function sendCommand(cmdJson) {
+// Write one command. `encode` gives the command from the WASM module, which
+// owns the action names, the target characteristic, and the bytes.
+function write(encode) {
     const result = writeQueue.then(async () => {
-        const encoded = JSON.parse(lib.encode_command(cmdJson));
-        if (!charCache[encoded.uuid]) {
-            charCache[encoded.uuid] = await bleService.getCharacteristic(encoded.uuid);
+        const command = encode();
+        const uuid = command.characteristic;
+        const data = command.data;
+        command.free();
+        if (!charCache[uuid]) {
+            charCache[uuid] = await bleService.getCharacteristic(uuid);
         }
-        await charCache[encoded.uuid].writeValueWithoutResponse(new Uint8Array(encoded.data));
+        await charCache[uuid].writeValueWithoutResponse(data);
     });
     // Keep the queue going even if one command fails
     writeQueue = result.catch(() => {});
@@ -233,25 +206,7 @@ function sendCommand(cmdJson) {
 }
 
 function send(action, value) {
-    let cmd;
-    if (sliderCommands[action]) {
-        cmd = '{"' + sliderCommands[action] + '": ' + value + '}';
-    } else if (toggleCommands[action]) {
-        cmd = '{"' + toggleCommands[action] + '": ' + value + '}';
-    } else if (action === "input") {
-        cmd = '{"SetInput": "' + inputEnum[value] + '"}';
-    } else if (action === "mode") {
-        cmd = '{"SetSoundMode": "' + modeEnum[value] + '"}';
-    } else if (action === "config-shape") {
-        cmd = '{"SetConfigShape": "' + shapeEnum[value] + '"}';
-    } else if (action === "play-pause") {
-        cmd = '{"SetPlayPause": ' + value + '}';
-    } else if (action === "skip") {
-        cmd = '{"SetSkip": ' + value + '}';
-    } else {
-        return Promise.reject(new Error("Unknown action: " + action));
-    }
-    return sendCommand(cmd);
+    return write(() => lib.encode_command(action, value));
 }
 
 // ---------- Card state helpers ----------
@@ -444,14 +399,30 @@ connectBtn.addEventListener("click", connect);
 
 // ---------- Notification handler ----------
 
+// The firmware status in the shape that the server sends, or null until the
+// device reports a version.
+function firmwareStatus() {
+    const updateAvailable = state.firmware_update_available();
+    if (updateAvailable === undefined) return null;
+    const status = { update_available: updateAvailable };
+    for (const key in FIRMWARE_COMPONENTS) {
+        const component = FIRMWARE_COMPONENTS[key];
+        status[key] = {
+            current: state.firmware_current(component) ?? null,
+            latest: LATEST_FIRMWARE[key],
+            up_to_date: state.firmware_up_to_date(component) ?? null,
+        };
+    }
+    return status;
+}
+
 function onNotification(event) {
-    const value = new Uint8Array(event.target.value.buffer);
+    const view = event.target.value;
+    const value = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
     try {
-        const decoded = lib.decode_response(UPSTREAM_UUID, value);
-        state.apply_response(decoded);
+        const decoded = state.apply_notification(value);
 
         // Build a state object from the WASM state for the shared updateUI
-        const fwJson = state.firmware_status();
         const uiState = {
             volume: state.volume(),
             bass: state.bass(),
@@ -466,7 +437,7 @@ function onNotification(event) {
             sound_mode: state.sound_mode(),
             config_shape: state.config_shape(),
             subwoofer_connected: state.subwoofer_connected(),
-            firmware: fwJson ? JSON.parse(fwJson) : null,
+            firmware: firmwareStatus(),
         };
         if (ST.isActiveTransport("bluetooth")) {
             ST.updateUI(uiState);

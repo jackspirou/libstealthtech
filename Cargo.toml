@@ -54,7 +54,7 @@ clap = { version = "4", features = ["derive"] }
 hex = "0.4"
 
 # UUID handling
-uuid = { version = "1", features = ["v4", "serde"] }
+uuid = { version = "1", features = ["serde"] }
 
 # Time
 chrono = { version = "0.4", features = ["serde"] }
@@ -78,3 +78,8 @@ opt-level = 0
 opt-level = 3
 lto = true
 strip = "debuginfo"
+
+# The WASM module is a download, so its build optimizes for size.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
