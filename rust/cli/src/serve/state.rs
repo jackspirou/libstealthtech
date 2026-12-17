@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use axum::extract::ws::Utf8Bytes;
 use tokio::sync::{Mutex, broadcast};
 
 use libstealthtech_core::ble::scanner::{DiscoveredDevice, Scanner};
@@ -20,7 +21,8 @@ pub struct AppState {
     /// Cached scan results so `connect` can reuse the same peripheral handles.
     pub scanned_devices: Arc<Mutex<Vec<DiscoveredDevice>>>,
     /// Broadcast channel for forwarding BLE notifications to WebSocket clients.
-    pub notifications_tx: broadcast::Sender<String>,
+    /// Each client gets the same buffer of one serialized message.
+    pub notifications_tx: broadcast::Sender<Utf8Bytes>,
 }
 
 impl AppState {

@@ -3,11 +3,14 @@
 use std::time::Duration;
 
 use axum::extract::State;
+use axum::extract::ws::Utf8Bytes;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use btleplug::api::ValueNotification;
 use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
 
 use libstealthtech_core::DeviceState;
 use libstealthtech_core::ble::scanner::DiscoveredDevice;
@@ -144,21 +147,51 @@ impl DeviceStateResponse {
     }
 }
 
+/// The WebSocket message for one BLE notification.
+#[derive(Serialize)]
+struct NotificationMessage {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    uuid: Uuid,
+    hex: String,
+    decoded: String,
+    state: Option<DeviceStateResponse>,
+}
+
 /// Build the WebSocket message for one BLE notification.
 fn notification_message(
     uuid: Uuid,
     value: &[u8],
     response: &Response,
     state: Option<DeviceStateResponse>,
-) -> String {
-    serde_json::json!({
-        "type": "notification",
-        "uuid": uuid.to_string(),
-        "hex": hex::encode(value),
-        "decoded": format!("{}", response),
-        "state": state,
+) -> serde_json::Result<String> {
+    serde_json::to_string(&NotificationMessage {
+        kind: "notification",
+        uuid,
+        hex: hex::encode(value),
+        decoded: response.to_string(),
+        state,
     })
-    .to_string()
+}
+
+/// Send one BLE notification to the WebSocket clients.
+///
+/// With no client, the message and the state for it are not built. Each
+/// client gets the same buffer, so the message is serialized one time.
+fn publish_notification(
+    tx: &broadcast::Sender<Utf8Bytes>,
+    notification: &ValueNotification,
+    response: &Response,
+    state: impl FnOnce() -> Option<DeviceStateResponse>,
+) {
+    if tx.receiver_count() == 0 {
+        return;
+    }
+    match notification_message(notification.uuid, &notification.value, response, state()) {
+        // An error means that each client went away after the check above.
+        Ok(text) => drop(tx.send(text.into())),
+        Err(e) => tracing::warn!(error = %e, "Failed to build the notification message"),
+    }
 }
 
 /// Whether the device has answered the state and version requests in full.
@@ -401,13 +434,9 @@ async fn connect_device(
             {
                 let response = Response::decode(notification.uuid, &notification.value);
                 device.state_mut().apply_response(&response);
-                let device_state = DeviceStateResponse::from_device(&device);
-                let _ = tx.send(notification_message(
-                    notification.uuid,
-                    &notification.value,
-                    &response,
-                    Some(device_state),
-                ));
+                publish_notification(&tx, &notification, &response, || {
+                    Some(DeviceStateResponse::from_device(&device))
+                });
             }
 
             // Spawn ongoing forwarding task that also keeps device state in sync
@@ -425,12 +454,7 @@ async fn connect_device(
                             None
                         }
                     };
-                    let _ = tx.send(notification_message(
-                        notification.uuid,
-                        &notification.value,
-                        &response,
-                        device_state,
-                    ));
+                    publish_notification(&tx, &notification, &response, || device_state);
                 }
             });
         }
@@ -751,7 +775,7 @@ mod tests {
         let state =
             DeviceStateResponse::connected(Some("StealthTech Sound + Charge"), "AA:BB", &state);
 
-        let text = notification_message(CHAR_UPSTREAM, &value, &response, Some(state));
+        let text = notification_message(CHAR_UPSTREAM, &value, &response, Some(state)).unwrap();
 
         let message: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(
