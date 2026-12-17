@@ -12,6 +12,9 @@ concurrency:
   group: pages
   cancel-in-progress: true
 
+env:
+  CARGO_INCREMENTAL: 0
+
 jobs:
   deploy:
     name: Deploy
@@ -24,27 +27,31 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
 
-      - name: Cache cargo registry and build
+      # The key matches the release job of the CI workflow, so this run starts
+      # from the cache that the last CI run on master saved.
+      - name: Cache cargo registry, build, and wasm-pack tools
         uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
+            ~/.cache/.wasm-pack
             target
-          key: ${{ runner.os }}-cargo-pages-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-release-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-pages-
+            ${{ runner.os }}-release-
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y libbluetooth-dev libdbus-1-dev pkg-config
 
-      - name: Install wasm-pack
-        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+      - name: Build WASM and embed
+        uses: ./.github/actions/build-wasm
 
       - name: Build and export site
         run: |
-          make wasm-embed
           cargo build --release -p stealthtech-tools
           ./target/release/stealthtech export --output _site
           echo 'stealthtech.app' > _site/CNAME
