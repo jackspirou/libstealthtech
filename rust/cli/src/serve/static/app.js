@@ -230,8 +230,11 @@
                 });
             }
         } catch (e) {
-            ST.showError("Scan failed: " + e.message);
             setServerDisconnected();
+            // After a switch to the other mode, the page shows that mode
+            if (ST.isActiveTransport("server")) {
+                ST.showError("Scan failed: " + e.message);
+            }
         } finally {
             scanBtn.disabled = false;
         }
