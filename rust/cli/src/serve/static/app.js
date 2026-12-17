@@ -288,9 +288,11 @@
         };
 
         wsConnection.onmessage = function (event) {
+            // The log and the controls belong to the active transport
+            if (!ST.isActiveTransport("server")) return;
             try {
                 var data = JSON.parse(event.data);
-                if (data.state && ST.isActiveTransport("server")) {
+                if (data.state) {
                     var wasConnected = connected;
                     connected = data.state.connected != null ? !!data.state.connected : connected;
                     ST.queueUpdate(data.state);

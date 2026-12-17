@@ -183,7 +183,10 @@ header h1 {
   cursor: pointer;
   font-size: 1.8rem;
   color: var(--text-primary);
-  transition: all var(--transition);
+  transition:
+    background var(--transition),
+    border-color var(--transition),
+    color var(--transition);
 }
 
 .header-icon-btn:hover {
@@ -200,7 +203,10 @@ header h1 {
   align-items: center;
   justify-content: center;
   color: var(--text-primary);
-  transition: all var(--transition);
+  transition:
+    background var(--transition),
+    border-color var(--transition),
+    color var(--transition);
   text-decoration: none;
 }
 
@@ -222,7 +228,10 @@ header h1 {
   align-items: center;
   justify-content: center;
   color: var(--text-primary);
-  transition: all var(--transition);
+  transition:
+    background var(--transition),
+    border-color var(--transition),
+    color var(--transition);
   text-decoration: none;
 }
 
@@ -398,7 +407,10 @@ main {
   font-size: 0.85rem;
   font-weight: 600;
   cursor: pointer;
-  transition: all var(--transition);
+  transition:
+    background var(--transition),
+    color var(--transition),
+    box-shadow var(--transition);
 }
 
 .mode-tab:hover {
@@ -689,7 +701,9 @@ main {
   background: var(--bg-input);
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-  transition: all var(--transition);
+  transition:
+    background var(--transition),
+    border-color var(--transition);
 }
 
 .device-item:hover {
@@ -730,7 +744,13 @@ main {
   font-size: 0.9rem;
   font-weight: 600;
   cursor: pointer;
-  transition: all var(--transition);
+  transition:
+    background var(--transition),
+    border-color var(--transition),
+    color var(--transition),
+    box-shadow var(--transition),
+    opacity var(--transition),
+    transform var(--transition);
   white-space: nowrap;
 }
 
@@ -800,7 +820,11 @@ main {
   font-weight: 600;
   cursor: pointer;
   outline: none;
-  transition: all var(--transition);
+  transition:
+    background var(--transition),
+    border-color var(--transition),
+    color var(--transition),
+    opacity var(--transition);
 }
 
 .btn-option svg.btn-icon {
@@ -1148,7 +1172,11 @@ input[type="range"]::-webkit-slider-thumb {
   border-radius: 50%;
   cursor: pointer;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
-  transition: all var(--transition);
+  transition:
+    background var(--transition),
+    border-color var(--transition),
+    box-shadow var(--transition),
+    transform var(--transition);
 }
 
 input[type="range"]:disabled {
@@ -1186,7 +1214,10 @@ input[type="range"]::-moz-range-thumb {
   border-radius: 50%;
   cursor: pointer;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
-  transition: all var(--transition);
+  transition:
+    background var(--transition),
+    border-color var(--transition),
+    transform var(--transition);
 }
 
 input[type="range"]::-moz-range-thumb:hover {
@@ -1431,7 +1462,9 @@ input[type="range"]::-moz-range-track {
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
   z-index: 200;
   opacity: 0;
-  transition: all 0.3s ease;
+  transition:
+    opacity 0.3s ease,
+    transform 0.3s ease;
   pointer-events: none;
 }
 
@@ -1540,7 +1573,10 @@ input[type="range"]::-moz-range-track {
   border-radius: var(--radius-sm);
   background: var(--bg-input);
   border: 1px solid var(--border);
-  transition: all var(--transition);
+  transition:
+    background var(--transition),
+    border-color var(--transition),
+    color var(--transition);
 }
 
 .docs-link:hover {
