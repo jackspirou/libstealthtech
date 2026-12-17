@@ -1170,6 +1170,9 @@
       btn.textContent = p.name;
       btn.disabled = !controlsEnabled();
       btn.addEventListener("click", function () {
+        // Before a transition, which refuses the values of a report. The
+        // default profile has the values of each report before the click.
+        showQueuedValues();
         if (activeProfileName === p.name) {
           saveActiveProfileName(null);
           if (defaultProfile && devicePoweredOn) {
