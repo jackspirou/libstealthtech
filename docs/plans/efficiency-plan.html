@@ -1,0 +1,1792 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Efficiency fixes and Rust update</title>
+<!-- The plans skill owns this style block and the script block below.
+     A plan never edits them. An upgrade replaces each block whole. -->
+<style data-plans="2">
+  :root {
+    color-scheme: light dark;
+    --ink: #1a1e24; --muted: #5c6570; --line: #d8dde3; --soft: #f4f6f8;
+    --page: #ffffff; --accent: #2563eb; --hl: #e4ecfb;
+    --done: #15803d; --on-done: #ffffff;
+    --in-progress: #eab308; --on-in-progress: #1a1e24;
+    --blocked: #dc2626; --on-blocked: #ffffff;
+    --removed: #9ca3af; --on-removed: #1a1e24;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink: #e5e9ee; --muted: #9aa4af; --line: #333a43; --soft: #1b2027;
+      --page: #11151a; --accent: #60a5fa; --hl: #1b2a40;
+      --done: #4ade80; --on-done: #1a1e24;
+      --in-progress: #facc15; --on-in-progress: #1a1e24;
+      --blocked: #f87171; --on-blocked: #1a1e24;
+      --removed: #6b7280; --on-removed: #ffffff;
+    }
+  }
+  /* A terminal plan is history: its status colors turn grey. The script
+     sets the class; :has() covers a page without the script. */
+  body.plan-frozen {
+    --done: var(--removed); --on-done: var(--on-removed);
+    --in-progress: var(--removed); --on-in-progress: var(--on-removed);
+    --blocked: var(--removed); --on-blocked: var(--on-removed); }
+  body:has(#status-line [data-plan-status^="complete"],
+    #status-line [data-plan-status^="superseded"],
+    #status-line [data-plan-status^="abandoned"]) {
+    --done: var(--removed); --on-done: var(--on-removed);
+    --in-progress: var(--removed); --on-in-progress: var(--on-removed);
+    --blocked: var(--removed); --on-blocked: var(--on-removed); }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0 auto; padding: 2rem 1.25rem 4rem; max-width: 1080px;
+    background: var(--page); color: var(--ink);
+    font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+      sans-serif;
+  }
+  a, a:visited { color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px;
+    border-radius: 3px; }
+  /* Anchored targets clear the sticky plan bar and the ledger header. */
+  [id] { scroll-margin-top: calc(var(--pb-h, 0px) + 0.75rem); }
+  #ledger tbody tr[id] { scroll-margin-top:
+    calc(var(--pb-h, 0px) + var(--th-h, 2.4rem) + 0.5rem); }
+  tr:target > td, h2:target, h3:target, h4:target { background: var(--hl); }
+  [id^="task-"]:target > h2:first-child, [id^="task-"]:target > h3:first-child,
+  [id^="task-"]:target > h4:first-child { background: var(--hl); }
+  tr:target > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+  h1 { font-size: 1.6rem; margin: 0 0 0.25rem; }
+  h2 { font-size: 1.15rem; margin: 2rem 0 0.5rem; border-bottom: 1px solid
+    var(--line); padding-bottom: 0.25rem; }
+  h3 { font-size: 1rem; margin: 1.25rem 0 0.4rem; }
+  code { background: var(--soft); border: 1px solid var(--line);
+    border-radius: 4px; padding: 0.05rem 0.35rem; font-size: 0.85em; }
+  pre { background: var(--soft); border: 1px solid var(--line);
+    border-radius: 6px; padding: 0.9rem 1rem; overflow-x: auto;
+    line-height: 1.45; }
+  pre code { background: none; border: none; padding: 0; }
+  blockquote { margin: 0.75rem 0; padding: 0.6rem 1rem; border-left: 3px
+    solid var(--accent); background: var(--soft); }
+  table { border-collapse: collapse; width: 100%; margin: 0.75rem 0;
+    font-size: 0.92rem; }
+  th, td { border: 1px solid var(--line); padding: 0.35rem 0.55rem;
+    text-align: left; vertical-align: top; overflow-wrap: break-word; }
+  th { background: var(--soft); }
+  /* Chrome lets break-word shrink an auto-layout column, so the label
+     column keeps whole words. */
+  th:first-child, td:first-child { overflow-wrap: normal; }
+  button, input, select { font: inherit; color: inherit; }
+  #status-line { color: var(--muted); font-size: 0.92rem; margin: 0 0 1rem; }
+  .lifecycle { margin: 0 0 1rem; padding: 0.6rem 0.9rem; border: 1px solid
+    var(--line); border-left: 4px solid var(--muted); border-radius: 4px;
+    background: var(--soft); }
+  /* Progress bar, left to right: done, in_progress, blocked, todo (the
+     empty track), then deferred, no-action, and rejected. */
+  .bar { display: flex; height: 0.9rem; border: 1px solid var(--muted);
+    border-radius: 999px; overflow: hidden; background: var(--soft); }
+  .bar > span { width: 0; height: 100%; }
+  .bar > span + span { box-shadow: inset 2px 0 0 var(--page); }
+  [data-seg="done"] { --seg: var(--done); }
+  [data-seg="in_progress"] { --seg: var(--in-progress); }
+  [data-seg="blocked"] { --seg: var(--blocked); }
+  [data-seg="todo"] { --seg: transparent; }
+  [data-seg="removed"] { --seg: var(--removed); }
+  .bar > span, .swatch { background-color: var(--seg);
+    print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .bar > [data-seg="blocked"], [data-seg="blocked"] .swatch,
+  .swatch[data-seg="blocked"] {
+    background-image: repeating-linear-gradient(135deg, transparent 0 4px,
+      rgb(255 255 255 / 0.45) 4px 6px); }
+  .legend { display: flex; flex-wrap: wrap; gap: 0.3rem 1.1rem;
+    list-style: none; margin: 0.5rem 0 0; padding: 0; font-size: 0.88rem; }
+  .legend li { display: flex; align-items: center; gap: 0.4rem; }
+  .swatch { display: inline-block; flex: none; width: 0.85rem;
+    height: 0.85rem; border: 1px solid var(--muted); border-radius: 3px; }
+  [data-seg="todo"] .swatch, .swatch[data-seg="todo"] {
+    background-color: var(--soft); }
+  .swatch[data-seg="unknown"] { background: none; border: 1.5px dashed
+    var(--blocked); }
+  /* A zero count stays readable; only its swatch fades. */
+  .legend .zero, .seg-group .zero { color: var(--muted); }
+  .legend .zero .swatch, .seg-group .zero .swatch { opacity: 0.35; }
+  .counts { color: var(--muted); font-size: 0.92rem; margin: 0.4rem 0 0; }
+  /* The percentage, the fraction, and the legend share the title row. */
+  .progress-head { display: flex; flex-wrap: wrap; align-items: baseline;
+    gap: 0.3rem 1.1rem; margin: 2rem 0 0.6rem; padding-bottom: 0.25rem;
+    border-bottom: 1px solid var(--line); }
+  .progress-head h2 { margin: 0; padding: 0; border: 0; }
+  .progress-head .pct { margin-left: 0.35rem; font-variant-numeric:
+    tabular-nums; }
+  .progress-head .frac { color: var(--muted); font-size: 0.88rem; }
+  .progress-head .legend { margin: 0; }
+  .legend button { display: inline-flex; align-items: center; gap: 0.4rem;
+    margin: -0.1rem -0.3rem; padding: 0.1rem 0.3rem; border: 1px solid
+    transparent; border-radius: 4px; background: none; cursor: pointer; }
+  .legend button:hover { background: var(--soft); border-color: var(--line); }
+  .legend button[aria-pressed="true"] { background: var(--hl);
+    border-color: var(--accent); }
+  .legend .unknown-btn { margin-left: -0.25rem; }
+  /* Phase progress, one small bar per phase. */
+  .phases { display: grid; grid-template-columns: repeat(auto-fill,
+    minmax(12.5rem, 1fr)); gap: 0.15rem 1rem; list-style: none;
+    margin: 0.6rem 0 0; padding: 0; font-size: 0.82rem; }
+  .phases button { display: grid; grid-template-columns: 4.25rem 1fr auto;
+    align-items: center; gap: 0.5rem; width: 100%; padding: 0.15rem 0.35rem;
+    border: 1px solid transparent; border-radius: 5px; background: none;
+    text-align: left; cursor: pointer; }
+  .phases button:hover { background: var(--soft); border-color: var(--line); }
+  .phases button[aria-pressed="true"] { background: var(--hl);
+    border-color: var(--accent); }
+  .phases .key { font-weight: 600; }
+  .phases .frac { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .bar.thin { height: 0.45rem; }
+  .bar.thin > span + span, .bar.mini > span + span {
+    box-shadow: inset 1px 0 0 var(--page); }
+  .pair { display: grid; grid-template-columns: repeat(auto-fit,
+    minmax(280px, 1fr)); gap: 1rem; }
+  figure { margin: 0; border: 1px solid var(--line); border-radius: 8px;
+    padding: 0.75rem; background: var(--soft); }
+  figcaption { font-weight: 600; margin-bottom: 0.5rem; }
+  figure svg { max-width: 100%; height: auto; }
+  figure pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  /* The resume row that holds the next action. */
+  #current-resume-state tr.next > td:first-child { font-weight: 700;
+    box-shadow: inset 3px 0 0 var(--accent); }
+  .age { color: var(--muted); }
+  /* Ledger status tokens use the bar colors. */
+  tr[data-status] td:nth-child(3) code, .chip code { font-weight: 600; }
+  tr[data-status^="done"] td:nth-child(3) code,
+  .chip[data-status^="done"] code {
+    background: var(--done); color: var(--on-done); border-color: transparent; }
+  tr[data-status^="in_progress"] td:nth-child(3) code,
+  .chip[data-status^="in_progress"] code {
+    background: var(--in-progress); color: var(--on-in-progress);
+    border-color: transparent; }
+  tr[data-status^="blocked"] td:nth-child(3) code,
+  .chip[data-status^="blocked"] code {
+    background: var(--blocked); color: var(--on-blocked);
+    border-color: transparent; }
+  tr[data-status^="deferred"] td:nth-child(3) code,
+  tr[data-status^="no-action"] td:nth-child(3) code,
+  tr[data-status^="rejected"] td:nth-child(3) code,
+  .chip[data-status^="deferred"] code, .chip[data-status^="no-action"] code,
+  .chip[data-status^="rejected"] code {
+    background: var(--removed); color: var(--on-removed);
+    border-color: transparent; }
+  tr[data-status] td:nth-child(3) code, .chip code {
+    print-color-adjust: exact; -webkit-print-color-adjust: exact;
+    -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  /* A status outside the format counts as todo and shows a dashed mark. */
+  tr.unknown-status td:nth-child(3) code, .chip.unknown-status code {
+    outline: 1.5px dashed var(--blocked); outline-offset: 1px; }
+  .chip { margin-left: 0.5rem; font-size: 0.8rem; font-weight: 400;
+    text-decoration: none; vertical-align: 0.1em; white-space: nowrap; }
+  .chip:hover code { outline: 1px solid var(--accent); }
+  /* Ledger layout: fixed columns, a sticky header, clamped evidence. */
+  /* Fixed columns: long tokens may break anywhere. */
+  #ledger table, #execution-log table { table-layout: fixed; }
+  #ledger td, #execution-log td { overflow-wrap: anywhere; }
+  #ledger th:nth-child(1) { width: 6.5rem; }
+  #ledger th:nth-child(2) { width: 28%; }
+  #ledger th:nth-child(3) { width: 8.5rem; }
+  /* Collapsed borders stay behind a sticky cell, so the header slides
+     2px under the plan bar to close the gap. */
+  #ledger thead th { position: sticky; top: calc(var(--pb-h, 0px) - 2px);
+    z-index: 2; box-shadow: inset 0 -1px 0 var(--line); }
+  .ev.clamp:not(.open) { max-height: 6.2em; overflow: hidden;
+    -webkit-mask-image: linear-gradient(#000 55%, transparent);
+    mask-image: linear-gradient(#000 55%, transparent); }
+  .ev-all .ev.clamp { max-height: none; -webkit-mask-image: none;
+    mask-image: none; }
+  .ev-all .ev-toggle { display: none; }
+  .ev-toggle, .link-btn { padding: 0; border: 0; background: none;
+    color: var(--accent); font-size: 0.85rem; text-decoration: underline;
+    cursor: pointer; }
+  .ev-toggle { margin-top: 0.2rem; }
+  .filtered-out { display: none; }
+  /* Ledger toolbar. */
+  .ledger-tools { margin: 0.6rem 0 0.25rem; font-size: 0.86rem; }
+  .seg-group, .tool-row { display: flex; flex-wrap: wrap; align-items: center;
+    gap: 0.35rem 0.4rem; }
+  .tool-row { gap: 0.5rem 0.9rem; margin-top: 0.5rem; }
+  .tool { display: inline-flex; align-items: center; gap: 0.4rem;
+    padding: 0.2rem 0.6rem; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--page); cursor: pointer; white-space: nowrap; }
+  .tool:hover { border-color: var(--muted); }
+  .tool[aria-pressed="true"] { background: var(--hl); border-color:
+    var(--accent); font-weight: 600; }
+  .tool .n { color: var(--muted); font-variant-numeric: tabular-nums;
+    font-weight: 400; }
+  .tool[aria-pressed="true"] .n { color: inherit; }
+  .field { display: inline-flex; align-items: center; gap: 0.4rem; }
+  .field > span { color: var(--muted); }
+  .field input, .field select { padding: 0.2rem 0.5rem; border: 1px solid
+    var(--line); border-radius: 6px; background: var(--page); }
+  .field input { width: 15rem; max-width: 52vw; }
+  .search { position: relative; }
+  .search kbd { position: absolute; right: 0.45rem; padding: 0 0.3rem;
+    border: 1px solid var(--line); border-radius: 3px; color: var(--muted);
+    font: 0.75rem/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+    pointer-events: none; }
+  .search input:focus + kbd, .search input:not(:placeholder-shown) + kbd {
+    display: none; }
+  .row-count { margin: 0 0 0 auto; color: var(--muted);
+    font-variant-numeric: tabular-nums; }
+  /* Sticky plan bar, built by the script from the page sections. */
+  .planbar { position: sticky; top: 0; z-index: 10; display: flex;
+    flex-wrap: wrap; align-items: center; gap: 0.25rem 1.25rem;
+    margin: -2rem 0 1.25rem; padding: 0.45rem 0; background: var(--page);
+    border-bottom: 1px solid var(--line); font-size: 0.86rem; }
+  .pb-id { display: flex; align-items: center; gap: 0.65rem; min-width: 0;
+    flex: 1 1 18rem; }
+  .pb-title, .pb-title:visited { min-width: 0; overflow: hidden;
+    color: var(--ink); font-weight: 600; text-decoration: none;
+    text-overflow: ellipsis; white-space: nowrap; }
+  .pb-title:hover { text-decoration: underline; }
+  .pb-id code { flex: none; }
+  .pb-progress { display: inline-flex; flex: none; align-items: center;
+    gap: 0.4rem; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .bar.mini { width: 4.5rem; height: 0.5rem; }
+  .pb-upd { flex: none; color: var(--muted); white-space: nowrap; }
+  .pb-upd.aging::before { content: ""; display: inline-block; width: 0.5rem;
+    height: 0.5rem; margin-right: 0.35rem; border-radius: 50%;
+    background: var(--in-progress); }
+  .pb-upd.stale { padding: 0 0.45rem; border: 1px solid var(--blocked);
+    border-radius: 999px; color: var(--ink); }
+  .pb-nav { display: flex; align-items: center; min-width: 0; flex: 0 1 auto; }
+  .pb-nav ul { display: flex; gap: 0.1rem; min-width: 0; margin: 0;
+    padding: 0; overflow-x: auto; list-style: none; scrollbar-width: none; }
+  .pb-nav a, .pb-nav a:visited, .pb-more > summary { display: block;
+    padding: 0.15rem 0.5rem; border-radius: 5px; color: var(--muted);
+    text-decoration: none; white-space: nowrap; cursor: pointer; }
+  .pb-nav a:hover, .pb-more > summary:hover { background: var(--soft);
+    color: var(--ink); }
+  .pb-nav a[aria-current="true"], .pb-more.has-current > summary {
+    background: var(--soft); color: var(--ink); font-weight: 600; }
+  .pb-more { position: relative; }
+  .pb-more > summary { list-style: none; }
+  .pb-more > summary::-webkit-details-marker { display: none; }
+  .pb-more > summary::after { content: ""; display: inline-block;
+    margin-left: 0.35rem; border: 0.25rem solid transparent;
+    border-top-color: currentColor; vertical-align: -0.05rem; }
+  .pb-more ul { position: absolute; top: calc(100% + 0.35rem); right: 0;
+    display: block; min-width: 14rem; max-height: 60vh; padding: 0.3rem;
+    overflow-y: auto; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--page); box-shadow: 0 6px 20px rgb(0 0 0 / 0.14); }
+  /* Execution log columns: Action and Evidence share the rest. */
+  #execution-log th:nth-child(1) { width: 9.5rem; }
+  #execution-log th:nth-child(2) { width: 7rem; }
+  #execution-log td:nth-child(1) { white-space: nowrap; }
+  /* Narrow screens stack each ledger and log row. */
+  @media (max-width: 640px) {
+    body { padding: 1.25rem 0.9rem 3rem; }
+    .planbar { margin-top: -1.25rem; }
+    .pb-id { flex-basis: 100%; }
+    .pb-nav { flex-basis: 100%; }
+    .row-count { flex-basis: 100%; margin: 0; }
+    #ledger table, #ledger tbody, #execution-log table,
+    #execution-log tbody { display: block; }
+    #ledger thead, #execution-log thead { position: absolute; width: 1px;
+      height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    #ledger tbody tr, #execution-log tbody tr { display: grid;
+      grid-template-columns: minmax(0, 1fr) auto; gap: 0.2rem 0.6rem;
+      padding: 0.55rem 0.15rem; border-top: 1px solid var(--line); }
+    #ledger tbody tr.filtered-out { display: none; }
+    #ledger td, #execution-log td { padding: 0; border: 0; }
+    #ledger td:nth-child(1), #execution-log td:nth-child(1) {
+      grid-area: 1 / 1; font-weight: 600; }
+    #ledger td:nth-child(3), #execution-log td:nth-child(2) {
+      grid-area: 1 / 2; }
+    #ledger td:nth-child(2), #ledger td:nth-child(4),
+    #execution-log td:nth-child(3), #execution-log td:nth-child(4) {
+      grid-column: 1 / -1; }
+    #ledger td:nth-child(4):not(:empty)::before,
+    #execution-log td:nth-child(4):not(:empty)::before { content: "Evidence";
+      display: block; color: var(--muted); font-size: 0.75rem;
+      letter-spacing: 0.04em; text-transform: uppercase; }
+    tr:target { background: var(--hl); }
+  }
+  @page { margin: 0.7in 0.6in; size: letter; }
+  @media print {
+    :root {
+      --ink: #1a1e24; --muted: #5c6570; --line: #d8dde3; --soft: #f4f6f8;
+      --page: #ffffff; --accent: #2563eb; --hl: #e4ecfb;
+      --done: #15803d; --on-done: #ffffff;
+      --in-progress: #eab308; --on-in-progress: #1a1e24;
+      --blocked: #dc2626; --on-blocked: #ffffff;
+      --removed: #9ca3af; --on-removed: #1a1e24;
+    }
+    body { max-width: none; padding: 0; }
+    .planbar, .ledger-tools, .ev-toggle, .phases, .age {
+      display: none !important; }
+    .legend button[aria-pressed="true"] { background: none;
+      border-color: transparent; }
+    .ev.clamp { max-height: none !important; overflow: visible !important;
+      -webkit-mask-image: none !important; mask-image: none !important; }
+    #ledger tbody tr.filtered-out { display: table-row; }
+    #ledger thead th { position: static; }
+    /* Paper is narrow: smaller type and narrower fixed columns. */
+    html { font-size: 13px; }
+    body { font-size: 1rem; }
+    #ledger th:nth-child(1), #execution-log th:nth-child(2) { width: 5.5em; }
+    #ledger th:nth-child(2) { width: 22%; }
+    #ledger th:nth-child(3) { width: 7.5em; }
+    #execution-log th:nth-child(1) { width: 8.5em; }
+    thead { display: table-header-group; }
+  }
+</style>
+<script data-plans="2">
+  // Progress, the plan summary, and the page tools. The status ledger is
+  // the source of truth: every derived view reads data-status and the page.
+  document.addEventListener("DOMContentLoaded", function () {
+    // Each bare task status maps to one bar segment.
+    var segmentOf = { "done": "done", "in_progress": "in_progress",
+      "blocked": "blocked", "todo": "todo", "deferred": "removed",
+      "no-action": "removed", "rejected": "removed" };
+    var terminal = { "done": 1, "no-action": 1, "rejected": 1 };
+    var order = ["done", "in_progress", "blocked", "todo", "removed"];
+    var names = { "done": "Done", "in_progress": "In progress",
+      "blocked": "Blocked", "todo": "To do",
+      "removed": "Deferred, no-action, or rejected" };
+    var planTerminal = { "complete": 1, "superseded": 1, "abandoned": 1 };
+    var planNotes = {
+      "superseded": "Superseded. This plan is history, not a control plane.",
+      "complete": "Complete. Every row is terminal.",
+      "abandoned": "Abandoned. This plan is history, not a control plane.",
+      "draft": "Draft. Not an execution target.",
+      "proposed": "Proposed. Needs an owner decision.",
+      "deferred": "Deferred until its trigger." };
+    var own = Object.prototype.hasOwnProperty;
+    function text(node) {
+      return node ? node.textContent.replace(/\s+/g, " ").trim() : "";
+    }
+    function bare(value) { return String(value || "").split("(")[0].trim(); }
+    function newCounts() {
+      return { "done": 0, "in_progress": 0, "blocked": 0, "todo": 0,
+        "removed": 0 };
+    }
+    function el(tag, attrs, kids) {
+      var node = document.createElement(tag);
+      Object.keys(attrs || {}).forEach(function (key) {
+        if (key === "text") { node.textContent = attrs[key]; }
+        else if (key === "class") { node.className = attrs[key]; }
+        else { node.setAttribute(key, attrs[key]); }
+      });
+      (kids || []).forEach(function (kid) {
+        node.appendChild(typeof kid === "string" ?
+          document.createTextNode(kid) : kid);
+      });
+      return node;
+    }
+    function fillBar(bar, counts, total) {
+      bar.querySelectorAll("[data-seg]").forEach(function (seg) {
+        var n = counts[seg.getAttribute("data-seg")] || 0;
+        seg.style.width = total ? (n / total) * 100 + "%" : "0";
+      });
+    }
+    function makeBar(kind, counts, total) {
+      var bar = el("span", { "class": "bar " + kind, "aria-hidden": "true" });
+      order.forEach(function (key) {
+        bar.appendChild(el("span", { "data-seg": key }));
+      });
+      fillBar(bar, counts, total);
+      return bar;
+    }
+
+    // Read the ledger once. Phases exist only when an ID has a dot.
+    var rows = [].slice.call(
+      document.querySelectorAll("#ledger tbody tr[data-status]"));
+    var dotted = rows.some(function (row) { return row.id.indexOf(".") >= 0; });
+    var items = [], byId = {}, counts = newCounts(), closed = 0;
+    var running = [], blocked = [], unknown = [], phases = [], phaseOf = {};
+    rows.forEach(function (row) {
+      var status = bare(row.getAttribute("data-status"));
+      var known = own.call(segmentOf, status);
+      var item = { row: row, status: status, known: known,
+        seg: known ? segmentOf[status] : "todo", phase: "", hay: null };
+      var entry = { id: row.id, task: text(row.cells[1]),
+        status: text(row.cells[2]) };
+      counts[item.seg] += 1;
+      if (terminal[status]) { closed += 1; }
+      if (!known) { unknown.push(entry); }
+      if (status === "in_progress") { running.push(entry); }
+      if (status === "blocked") { blocked.push(entry); }
+      if (dotted) {
+        // NM2.4 is in NM2. NPC.5 is in NPC. Other IDs go to Other.
+        var match = /^[A-Z]+\d+/.exec(row.id) || /^([^.]+)\./.exec(row.id);
+        item.phase = match ? (match[1] || match[0]) : "Other";
+        var phase = phaseOf[item.phase];
+        if (!phase) {
+          phase = phaseOf[item.phase] = { key: item.phase, total: 0,
+            terminal: 0, counts: newCounts() };
+          phases.push(phase);
+        }
+        phase.total += 1;
+        phase.counts[item.seg] += 1;
+        if (terminal[status]) { phase.terminal += 1; }
+      }
+      items.push(item);
+      if (row.id) { byId[row.id] = item; }
+    });
+    // One phase is the whole plan, so it adds nothing.
+    if (phases.length < 2) {
+      phases = [];
+      items.forEach(function (item) { item.phase = ""; });
+    }
+    var total = rows.length;
+    // Round down, so 100% means that every row is terminal.
+    var pct = total ? Math.floor((closed / total) * 100) : 0;
+
+    var statusLine = document.getElementById("status-line");
+    var state = (statusLine && statusLine.querySelector("[data-plan-status]")) ||
+      document.querySelector("[data-plan-status]");
+    var planStatus = state ? bare(state.getAttribute("data-plan-status")) : "";
+    var frozen = own.call(planTerminal, planStatus);
+    if (frozen) { document.body.classList.add("plan-frozen"); }
+
+    // Render the progress section.
+    var progress = document.getElementById("progress");
+    var todoOnly = counts.todo - unknown.length;
+    if (progress) {
+      var summary = [];
+      progress.querySelectorAll(".bar > [data-seg]").forEach(function (seg) {
+        var key = seg.getAttribute("data-seg"), n = counts[key];
+        var label = names[key] + " " + n +
+          (key === "todo" && unknown.length ?
+            " (" + unknown.length + " unknown)" : "");
+        seg.style.width = total ? (n / total) * 100 + "%" : "0";
+        seg.title = label;
+        summary.push(label);
+      });
+      progress.querySelectorAll(".legend [data-seg]").forEach(function (item) {
+        var key = item.getAttribute("data-seg"), count = item.querySelector("b");
+        if (count) { count.textContent = key === "todo" ? todoOnly : counts[key]; }
+        if (!counts[key]) { item.classList.add("zero"); }
+        if (key === "todo" && unknown.length) {
+          item.appendChild(el("span", { "class": "unknown-n",
+            text: "+ " + unknown.length + " unknown" }));
+        }
+      });
+      var pctNode = progress.querySelector(".pct");
+      if (pctNode) {
+        pctNode.textContent = frozen ? "frozen at " + pct + "%" : pct + "%";
+      }
+      var frac = progress.querySelector(".frac");
+      if (frac) { frac.textContent = closed + " of " + total + " tasks terminal"; }
+      var mainBar = progress.querySelector(".bar");
+      if (mainBar) {
+        mainBar.setAttribute("aria-label", pct + "% terminal, " + closed +
+          " of " + total + " tasks. " + summary.join(", ") + ".");
+      }
+      // The line under the bar links each running, blocked, and unknown row.
+      var line = progress.querySelector(".counts");
+      if (line) {
+        line.textContent = "";
+        var linkRows = function (label, list) {
+          if (!list.length) { return; }
+          line.appendChild(document.createTextNode(
+            (line.childNodes.length ? " " : "") + label + ": "));
+          list.forEach(function (item, i) {
+            if (i) { line.appendChild(document.createTextNode(", ")); }
+            line.appendChild(el("a", { href: "#" + item.id, text: item.id }));
+          });
+          line.appendChild(document.createTextNode("."));
+        };
+        linkRows(frozen ? "Left in progress" : "In progress", running);
+        linkRows(frozen ? "Left blocked" : "Blocked", blocked);
+        linkRows("Unknown status, counted as to do", unknown);
+        if (!line.childNodes.length) {
+          line.textContent = "No task is in progress or blocked.";
+        }
+      }
+    }
+
+    // Read the resume state: the Updated stamp and the next action row.
+    var resume = document.getElementById("current-resume-state");
+    var stamp = /Updated:?\s*(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:Z|[+-]\d{2}:?\d{2}| UTC)?)/;
+    var updatedMatch = stamp.exec(text(resume));
+    var updated = updatedMatch ? updatedMatch[1] : "";
+    var next = "", nextRow = null;
+    if (resume) {
+      resume.querySelectorAll("tr").forEach(function (row) {
+        if (!nextRow && /^next action$/i.test(text(row.cells[0]))) {
+          nextRow = row;
+          next = text(row.cells[1]);
+        }
+      });
+    }
+    var lineText = text(statusLine);
+    if (!next) {
+      var fromLine = /Next action:\s*(.*)$/.exec(lineText);
+      next = fromLine ? fromLine[1] : "";
+    }
+
+    // A plans index loads this page in a hidden frame and reads this message.
+    if (window.parent !== window) {
+      var owner = /Owner:\s*(.+?)\s*(?:·|\.\s+[A-Z][A-Za-z ()]*:|\.?$)/
+        .exec(lineText);
+      var outcome = document.getElementById("outcome");
+      window.parent.postMessage({ type: "plan-summary", version: 2, summary: {
+        title: text(document.querySelector("h1")) || document.title,
+        status: planStatus, statusToken: text(state),
+        updated: updated, modified: document.lastModified,
+        owner: owner ? owner[1] : "",
+        outcome: outcome ? text(outcome.querySelector("blockquote")) : "",
+        nextAction: next,
+        total: total, terminal: closed, percent: pct, counts: counts,
+        inProgress: running, blocked: blocked, unknown: unknown,
+        phases: phases
+      } }, location.protocol === "file:" ? "*" : location.origin);
+      // A hidden frame needs only the message. Build the tools on display.
+      // A frame that shows later gets no resize event, so watch the root.
+      if (!window.innerWidth) {
+        var started = false, watcher = null;
+        var start = function () {
+          if (started || !window.innerWidth) { return; }
+          started = true;
+          window.removeEventListener("resize", start);
+          if (watcher) { watcher.disconnect(); }
+          enhance();
+        };
+        if ("ResizeObserver" in window) {
+          watcher = new ResizeObserver(start);
+          watcher.observe(document.documentElement);
+        }
+        window.addEventListener("resize", start);
+        return;
+      }
+    }
+    enhance();
+
+    // Everything below adds navigation and filters. Without the script the
+    // page is complete; print hides these tools and undoes the clamps.
+    function enhance() {
+      var root = document.documentElement;
+      var ledger = document.getElementById("ledger");
+      var tasks = {};
+      document.querySelectorAll("[id^='task-']").forEach(function (node) {
+        tasks[node.id.slice(5)] = node;
+      });
+      var DAY = 86400000;
+      var updatedAt = (function () {
+        if (!updated) { return NaN; }
+        var v = updated.replace(/ UTC$/, "Z").replace(" ", "T");
+        if (/^\d{4}-\d{2}-\d{2}$/.test(v)) { v += "T00:00Z"; }
+        return Date.parse(v);
+      })();
+      var ageMs = Date.now() - updatedAt;
+      function ago(ms) {
+        var minutes = Math.round(ms / 60000);
+        if (minutes < 60) { return minutes + " min"; }
+        if (minutes < 2880) { return Math.round(minutes / 60) + " h"; }
+        return Math.round(minutes / 1440) + " d";
+      }
+      var hasAge = !isNaN(updatedAt) && ageMs >= 0;
+
+      // Lifecycle banner for every plan that is not active.
+      if (statusLine && planStatus && planStatus !== "active") {
+        var note = el("p", { "class": "lifecycle", role: "note" });
+        var sentence = planNotes[planStatus] ||
+          "Unknown plan status: " + text(state) + ".";
+        var dot = sentence.indexOf(". ");
+        note.appendChild(el("strong", { text: dot > 0 ?
+          sentence.slice(0, dot + 1) : sentence }));
+        if (dot > 0) { note.appendChild(document.createTextNode(sentence.slice(dot + 1))); }
+        var successor = null, qualifier = (/\(([^)]*)\)/.exec(
+          state.getAttribute("data-plan-status") + text(state)) || [])[1];
+        statusLine.querySelectorAll("a").forEach(function (link) {
+          var before = link.previousSibling ? link.previousSibling.textContent : "";
+          if (!successor && (/Successor:?\s*$/.test(before) ||
+            (qualifier && (link.getAttribute("href") || "").indexOf(qualifier) >= 0))) {
+            successor = link;
+          }
+        });
+        if (successor && planStatus === "superseded") {
+          note.appendChild(document.createTextNode(" Read "));
+          note.appendChild(successor.cloneNode(true));
+          note.appendChild(document.createTextNode("."));
+        }
+        statusLine.parentNode.insertBefore(note, statusLine.nextSibling);
+      }
+
+      // Resume state: mark the next action and show the stamp's age.
+      if (nextRow) { nextRow.classList.add("next"); }
+      if (resume && hasAge) {
+        var walker = document.createTreeWalker(resume, NodeFilter.SHOW_TEXT);
+        for (var node = walker.nextNode(); node; node = walker.nextNode()) {
+          var hit = stamp.exec(node.data);
+          if (hit) {
+            node.splitText(hit.index + hit[0].length);
+            node.parentNode.insertBefore(el("span", { "class": "age",
+              text: " (" + ago(ageMs) + " ago)" }), node.nextSibling);
+            break;
+          }
+        }
+      }
+
+      // Ledger rows: unknown marks, links to task bodies, evidence clamps.
+      var clamps = [];
+      items.forEach(function (item) {
+        var row = item.row, cells = row.cells;
+        if (!item.known) {
+          row.classList.add("unknown-status");
+          var code = cells[2] && cells[2].querySelector("code");
+          if (code) {
+            code.title = item.status + " is not a task status. It counts as to do.";
+          }
+        }
+        if (cells[0] && tasks[row.id] && !cells[0].querySelector("a")) {
+          var link = el("a", { href: "#task-" + row.id });
+          while (cells[0].firstChild) { link.appendChild(cells[0].firstChild); }
+          cells[0].appendChild(link);
+        }
+        var cell = cells[3];
+        if (!cell) { return; }
+        var words = cell.textContent.split(/\s+/).filter(Boolean).length;
+        // Short cells never clamp, so only long ones are measured.
+        if (words < 36) { return; }
+        var wrap = el("div", { "class": "ev clamp", id: "ev-" + row.id });
+        while (cell.firstChild) { wrap.appendChild(cell.firstChild); }
+        var toggle = el("button", { type: "button", "class": "ev-toggle",
+          "aria-expanded": "false", "aria-controls": wrap.id, hidden: "" });
+        var clamp = { row: row, wrap: wrap, button: toggle, open: false,
+          label: "Show all (" + words.toLocaleString("en") + " words)" };
+        toggle.textContent = clamp.label;
+        toggle.addEventListener("click", function () { setOpen(clamp, !clamp.open); });
+        cell.appendChild(wrap);
+        cell.appendChild(toggle);
+        clamps.push(clamp);
+      });
+      function setOpen(clamp, open) {
+        clamp.open = open;
+        clamp.wrap.classList.toggle("open", open);
+        clamp.button.setAttribute("aria-expanded", String(open));
+        clamp.button.textContent = open ? "Show less" : clamp.label;
+        if (!open && clamp.button.getBoundingClientRect().top < 0) {
+          clamp.row.scrollIntoView();
+        }
+      }
+
+      // Task bodies: a status chip that links back to the ledger row.
+      Object.keys(tasks).forEach(function (id) {
+        var item = byId[id], body = tasks[id];
+        if (!item) { return; }
+        var heading = /^H[1-6]$/.test(body.tagName) ? body :
+          body.querySelector("h2, h3, h4, h5, h6");
+        var token = text(item.row.cells[2]) || item.status;
+        var chip = el("a", { "class": "chip" + (item.known ? "" : " unknown-status"),
+          href: "#" + id, "data-status": item.row.getAttribute("data-status"),
+          title: "Ledger row " + id + ": " + token,
+          "aria-label": "Ledger row " + id + ", status " + token },
+          [el("code", { text: token })]);
+        if (heading) { heading.appendChild(chip); }
+        else { body.insertBefore(chip, body.firstChild); }
+      });
+
+      // Execution log: link each Item token that names a ledger row.
+      document.querySelectorAll("#execution-log table tbody tr").forEach(function (row) {
+        var cell = row.cells[1];
+        if (!cell) { return; }
+        var walk = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+        var found = [];
+        for (var n = walk.nextNode(); n; n = walk.nextNode()) {
+          if (!(n.parentNode.closest && n.parentNode.closest("a"))) { found.push(n); }
+        }
+        found.forEach(function (textNode) {
+          var source = textNode.data, last = 0, frag = null, m;
+          var token = /[A-Za-z][A-Za-z0-9]*(?:[.-][A-Za-z0-9]+)*/g;
+          while ((m = token.exec(source))) {
+            if (!own.call(byId, m[0])) { continue; }
+            frag = frag || document.createDocumentFragment();
+            frag.appendChild(document.createTextNode(source.slice(last, m.index)));
+            frag.appendChild(el("a", { href: "#" + m[0], text: m[0] }));
+            last = m.index + m[0].length;
+          }
+          if (!frag) { return; }
+          frag.appendChild(document.createTextNode(source.slice(last)));
+          textNode.parentNode.replaceChild(frag, textNode);
+        });
+      });
+
+      // Filter state lives in the query string; the hash stays for rows.
+      var view = { status: "all", q: "", phase: "" };
+      var filterKeys = ["all", "done", "in_progress", "blocked", "todo",
+        "removed", "unknown"];
+      try {
+        var params = new URLSearchParams(location.search);
+        if (filterKeys.indexOf(params.get("status")) > 0) {
+          view.status = params.get("status");
+        }
+        view.q = (params.get("q") || "").trim();
+        if (own.call(phaseOf, params.get("phase"))) { view.phase = params.get("phase"); }
+      } catch (e) { /* An old browser keeps the default view. */ }
+      var pressers = [];
+
+      // Progress: legend items and phase rows become ledger filters.
+      if (progress && ledger) {
+        progress.querySelectorAll(".legend li[data-seg]").forEach(function (li) {
+          var key = li.getAttribute("data-seg");
+          var extra = li.querySelector(".unknown-n");
+          if (extra) { li.removeChild(extra); }
+          var button = el("button", { type: "button", "data-filter": key,
+            "aria-pressed": "false",
+            title: "Show " + names[key].toLowerCase() + " rows in the ledger" });
+          while (li.firstChild) { button.appendChild(li.firstChild); }
+          li.appendChild(button);
+          pressers.push(button);
+          if (extra) {
+            var more = el("button", { type: "button", "class": "unknown-btn",
+              "data-filter": "unknown", "aria-pressed": "false",
+              title: "Show rows with a status outside the format" }, [extra]);
+            li.appendChild(more);
+            pressers.push(more);
+          }
+        });
+        if (phases.length) {
+          var list = el("ul", { "class": "phases", "aria-label": "Phase progress" });
+          phases.forEach(function (phase) {
+            var button = el("button", { type: "button", "data-phase": phase.key,
+              "aria-pressed": "false",
+              "aria-label": phase.key + ": " + phase.terminal + " of " +
+                phase.total + " terminal, " + phase.counts.in_progress +
+                " in progress, " + phase.counts.blocked + " blocked" },
+              [el("span", { "class": "key", text: phase.key }),
+                makeBar("thin", phase.counts, phase.total),
+                el("span", { "class": "frac", text: phase.terminal + "/" + phase.total })]);
+            list.appendChild(el("li", {}, [button]));
+            pressers.push(button);
+          });
+          var anchor = progress.querySelector(".counts");
+          progress.insertBefore(list, anchor && anchor.parentNode === progress ?
+            anchor : null);
+        }
+      }
+
+      // Ledger toolbar.
+      var tools = null, search = null, phaseSelect = null, rowCount = null;
+      var clearButton = null, expandButton = null;
+      if (ledger && rows.length) {
+        var filterCounts = { all: total, todo: todoOnly, unknown: unknown.length };
+        var group = el("div", { "class": "seg-group", role: "group",
+          "aria-label": "Filter rows by status" });
+        ["all"].concat(order, unknown.length ? ["unknown"] : []).forEach(function (key) {
+          var n = own.call(filterCounts, key) ? filterCounts[key] : counts[key];
+          var label = key === "all" ? "All" : key === "unknown" ? "Unknown" :
+            key === "removed" ? "Deferred, no-action, rejected" : names[key];
+          var kids = key === "all" ? [] :
+            [el("span", { "class": "swatch", "data-seg": key, "aria-hidden": "true" })];
+          var button = el("button", { type: "button", "class": "tool" +
+            (n ? "" : " zero"), "data-filter": key, "aria-pressed": "false" },
+            kids.concat([label + " ", el("span", { "class": "n", text: String(n) })]));
+          group.appendChild(button);
+          pressers.push(button);
+        });
+        search = el("input", { type: "search", placeholder: "Search ledger",
+          autocomplete: "off", spellcheck: "false", "aria-keyshortcuts": "/" });
+        var row = el("div", { "class": "tool-row" }, [
+          el("label", { "class": "field search" },
+            [el("span", { text: "Search" }), search, el("kbd", { text: "/" })])]);
+        if (phases.length) {
+          phaseSelect = el("select", {}, [el("option", { value: "", text: "All phases" })]);
+          phases.forEach(function (phase) {
+            phaseSelect.appendChild(el("option", { value: phase.key,
+              text: phase.key + " (" + phase.terminal + "/" + phase.total + ")" }));
+          });
+          row.appendChild(el("label", { "class": "field" },
+            [el("span", { text: "Phase" }), phaseSelect]));
+        }
+        if (clamps.length) {
+          expandButton = el("button", { type: "button", "class": "tool",
+            "aria-pressed": "false", text: "Expand all evidence" });
+          row.appendChild(expandButton);
+        }
+        clearButton = el("button", { type: "button", "class": "link-btn",
+          text: "Clear filters", hidden: "" });
+        rowCount = el("p", { "class": "row-count", role: "status",
+          "aria-live": "polite" });
+        row.appendChild(clearButton);
+        row.appendChild(rowCount);
+        tools = el("div", { "class": "ledger-tools" }, [group, row]);
+        var table = ledger.querySelector("table");
+        if (table) { table.parentNode.insertBefore(tools, table); }
+
+        var timer = 0;
+        search.addEventListener("input", function () {
+          clearTimeout(timer);
+          timer = setTimeout(function () { view.q = search.value.trim(); apply(); }, 120);
+        });
+        search.addEventListener("keydown", function (event) {
+          if (event.key !== "Escape") { return; }
+          event.preventDefault();
+          if (search.value) { search.value = ""; view.q = ""; apply(); }
+          else { search.blur(); }
+        });
+        if (phaseSelect) {
+          phaseSelect.addEventListener("change", function () {
+            view.phase = phaseSelect.value; apply();
+          });
+        }
+        if (expandButton) {
+          expandButton.addEventListener("click", function () {
+            var on = !ledger.classList.contains("ev-all");
+            ledger.classList.toggle("ev-all", on);
+            expandButton.setAttribute("aria-pressed", String(on));
+            if (!on) { measure(); }
+          });
+        }
+        clearButton.addEventListener("click", function () {
+          view = { status: "all", q: "", phase: "" };
+          apply();
+          search.focus();
+        });
+      }
+      pressers.forEach(function (button) {
+        button.addEventListener("click", function () {
+          var key = button.getAttribute("data-filter");
+          var phase = button.getAttribute("data-phase");
+          if (key) { view.status = view.status === key && key !== "all" ? "all" : key; }
+          if (phase) { view.phase = view.phase === phase ? "" : phase; }
+          apply();
+          // Legend and phase buttons sit above the ledger: go to it.
+          if (!button.closest(".ledger-tools")) { ledger.scrollIntoView(); }
+        });
+      });
+
+      function matches(item) {
+        var want = view.status;
+        if (want === "unknown" && item.known) { return false; }
+        if (want === "todo" && (!item.known || item.seg !== "todo")) { return false; }
+        if (want !== "all" && want !== "unknown" && want !== "todo" &&
+          item.seg !== want) { return false; }
+        if (view.phase && item.phase !== view.phase) { return false; }
+        if (!view.q) { return true; }
+        item.hay = item.hay || item.row.textContent.toLowerCase();
+        return view.q.toLowerCase().split(/\s+/).every(function (word) {
+          return item.hay.indexOf(word) >= 0;
+        });
+      }
+      function apply() {
+        var shown = 0;
+        items.forEach(function (item) {
+          var ok = matches(item);
+          item.row.classList.toggle("filtered-out", !ok);
+          if (ok) { shown += 1; }
+        });
+        pressers.forEach(function (button) {
+          var key = button.getAttribute("data-filter");
+          var phase = button.getAttribute("data-phase");
+          button.setAttribute("aria-pressed", String(key ? view.status === key :
+            view.phase === phase));
+        });
+        var filtered = view.status !== "all" || view.q || view.phase;
+        if (search && search.value.trim() !== view.q) { search.value = view.q; }
+        if (phaseSelect) { phaseSelect.value = view.phase; }
+        if (clearButton) { clearButton.hidden = !filtered; }
+        if (rowCount) {
+          rowCount.textContent = !filtered ? "Showing all " + total + " rows." :
+            shown ? "Showing " + shown + " of " + total + " rows." :
+            "No row matches. " + total + " rows hidden.";
+        }
+        try {
+          var query = new URLSearchParams(location.search);
+          [["status", view.status === "all" ? "" : view.status],
+            ["q", view.q], ["phase", view.phase]].forEach(function (pair) {
+            if (pair[1]) { query.set(pair[0], pair[1]); } else { query.delete(pair[0]); }
+          });
+          var qs = query.toString();
+          history.replaceState(history.state, "",
+            (qs ? "?" + qs : location.pathname) + location.hash);
+        } catch (e) { /* The view still works without the URL. */ }
+      }
+
+      // A link to a hidden row clears the filter first.
+      function reveal(id) {
+        var target = id && document.getElementById(id);
+        if (!target) { return null; }
+        var row = target.closest && target.closest("#ledger tbody tr");
+        if (row && row.classList.contains("filtered-out")) {
+          view = { status: "all", q: "", phase: "" };
+          apply();
+        }
+        clamps.forEach(function (clamp) {
+          if (clamp.wrap.contains(target) && !clamp.open) { setOpen(clamp, true); }
+        });
+        return target;
+      }
+      function hashId() {
+        try { return decodeURIComponent(location.hash.slice(1)); }
+        catch (e) { return location.hash.slice(1); }
+      }
+
+      // Sticky plan bar built from the top-level sections.
+      var sections = [].slice.call(document.querySelectorAll("section[id]"))
+        .filter(function (section) {
+          return !section.parentNode.closest("section[id]") &&
+            section.querySelector("h2");
+        });
+      var primary = { "progress": "Progress", "current-resume-state": "Resume",
+        "ledger": "Ledger", "tasks": "Tasks", "execution-log": "Log" };
+      var navLinks = [];
+      var planbar = el("div", { "class": "planbar" });
+      var heading = document.querySelector("h1");
+      var idBox = el("div", { "class": "pb-id" }, [
+        el("a", { "class": "pb-title",
+          href: document.getElementById("overview") ? "#overview" : "#",
+          title: "Back to the top", text: text(heading) || document.title })]);
+      if (planStatus) {
+        idBox.appendChild(el("code", { title: "Plan status: " + text(state),
+          text: planStatus }));
+      }
+      if (total) {
+        idBox.appendChild(el("span", { "class": "pb-progress",
+          title: closed + " of " + total + " tasks terminal" },
+          [makeBar("mini", counts, total), pct + "%"]));
+      }
+      if (hasAge) {
+        var days = ageMs / DAY;
+        // Only an active plan goes stale: other states wait by design.
+        var live = planStatus === "active" || !planStatus;
+        var tier = !live ? "" : days >= 7 ? " stale" : days >= 3 ? " aging" : "";
+        idBox.appendChild(el("span", { "class": "pb-upd" + tier,
+          title: "Updated: " + updated,
+          text: tier === " stale" ? "Stale · " + Math.floor(days) + " d" :
+            "Updated " + ago(ageMs) + " ago" }));
+      }
+      planbar.appendChild(idBox);
+      var nav = el("nav", { "class": "pb-nav", "aria-label": "Plan sections" });
+      var mainList = el("ul"), moreList = el("ul");
+      sections.forEach(function (section) {
+        var label = primary[section.id] || text(section.querySelector("h2"));
+        var link = el("a", { href: "#" + section.id, "data-section": section.id,
+          text: label });
+        (primary[section.id] ? mainList : moreList).appendChild(el("li", {}, [link]));
+        navLinks.push(link);
+      });
+      nav.appendChild(mainList);
+      var more = null;
+      if (moreList.children.length) {
+        more = el("details", { "class": "pb-more" },
+          [el("summary", { text: "More" }), moreList]);
+        nav.appendChild(more);
+      }
+      if (sections.length) { planbar.appendChild(nav); }
+      document.body.insertBefore(planbar, document.body.firstChild);
+
+      // One read pass, then one write pass: no layout thrash.
+      function measure() {
+        if (ledger && ledger.classList.contains("ev-all")) { return; }
+        var live = clamps.filter(function (clamp) {
+          return !clamp.open && !clamp.row.classList.contains("filtered-out");
+        });
+        live.forEach(function (clamp) { clamp.wrap.classList.add("clamp"); });
+        var over = live.map(function (clamp) {
+          return clamp.wrap.scrollHeight > clamp.wrap.clientHeight + 2;
+        });
+        live.forEach(function (clamp, i) {
+          clamp.wrap.classList.toggle("clamp", over[i]);
+          clamp.button.hidden = !over[i];
+        });
+      }
+      function sizes() {
+        var thead = ledger && ledger.querySelector("thead");
+        var barHeight = planbar.offsetHeight;
+        var headHeight = thead ? thead.offsetHeight : 0;
+        root.style.setProperty("--pb-h", barHeight + "px");
+        if (headHeight) { root.style.setProperty("--th-h", headHeight + "px"); }
+        return barHeight;
+      }
+      measure();
+      var barHeight = sizes();
+      apply();
+      var initial = reveal(hashId());
+      if (initial) { initial.scrollIntoView(); }
+
+      var width = window.innerWidth, resizeTimer = 0;
+      window.addEventListener("resize", function () {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(function () {
+          sizes();
+          if (window.innerWidth !== width) { width = window.innerWidth; measure(); }
+        }, 200);
+      });
+
+      // Mark the section in view.
+      if ("IntersectionObserver" in window && sections.length) {
+        var seen = {};
+        var observer = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            seen[entry.target.id] = entry.isIntersecting;
+          });
+          var current = "";
+          for (var i = 0; i < sections.length; i += 1) {
+            if (seen[sections[i].id]) { current = sections[i].id; break; }
+          }
+          navLinks.forEach(function (link) {
+            if (link.getAttribute("data-section") === current) {
+              link.setAttribute("aria-current", "true");
+            } else { link.removeAttribute("aria-current"); }
+          });
+          if (more) {
+            more.classList.toggle("has-current",
+              !!more.querySelector("[aria-current]"));
+          }
+        }, { rootMargin: "-" + (barHeight + 8) + "px 0px -55% 0px" });
+        sections.forEach(function (section) { observer.observe(section); });
+      }
+
+      // Keyboard and link handling.
+      document.addEventListener("click", function (event) {
+        var link = event.target.closest && event.target.closest("a[href^='#']");
+        if (more && more.open && !more.contains(event.target)) { more.open = false; }
+        if (!link) { return; }
+        if (more && more.contains(link)) { more.open = false; }
+        var id = link.getAttribute("href").slice(1);
+        try { id = decodeURIComponent(id); } catch (e) { /* Keep the raw id. */ }
+        reveal(id);
+      }, true);
+      window.addEventListener("hashchange", function () {
+        var target = reveal(hashId());
+        if (target) { target.scrollIntoView(); }
+      });
+      document.addEventListener("keydown", function (event) {
+        var field = /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName) ||
+          event.target.isContentEditable;
+        if (event.key === "Escape" && more && more.open) {
+          more.open = false;
+          more.querySelector("summary").focus();
+        } else if (event.key === "/" && search && !field && !event.ctrlKey &&
+          !event.metaKey && !event.altKey) {
+          event.preventDefault();
+          search.focus();
+          search.select();
+        }
+      });
+    }
+  });
+</script>
+</head>
+<body>
+
+<header id="overview">
+  <h1>Efficiency fixes and Rust update</h1>
+  <p id="status-line">
+    Status: <code data-plan-status="active">active</code> ·
+    Owner: this plan ·
+    Created: 2026-12-16 ·
+    Baseline: master @ fc74122 ·
+    Proof root: <code>proof/efficiency/</code> ·
+    Next action: see <a href="#current-resume-state">Current resume state</a>
+  </p>
+
+  <!-- Progress comes first. The script computes it from the ledger. -->
+  <section id="progress">
+    <div class="progress-head">
+      <h2>Progress <span class="pct"></span></h2>
+      <span class="frac"></span>
+      <ul class="legend">
+        <li data-seg="done"><span class="swatch" aria-hidden="true"></span>Done <b></b></li>
+        <li data-seg="in_progress"><span class="swatch" aria-hidden="true"></span>In progress <b></b></li>
+        <li data-seg="blocked"><span class="swatch" aria-hidden="true"></span>Blocked <b></b></li>
+        <li data-seg="todo"><span class="swatch" aria-hidden="true"></span>To do <b></b></li>
+        <li data-seg="removed"><span class="swatch" aria-hidden="true"></span>Deferred, no-action, or rejected <b></b></li>
+      </ul>
+    </div>
+    <div class="bar" role="img" aria-label="Progress appears when the page loads.">
+      <span data-seg="done"></span><span data-seg="in_progress"></span><span data-seg="blocked"></span><span data-seg="todo"></span><span data-seg="removed"></span>
+    </div>
+    <p class="counts">Progress appears here when the page loads. The status
+      ledger below is the source of truth.</p>
+  </section>
+
+  <section id="current-resume-state">
+    <h2>Current resume state</h2>
+    <p>Updated: 2026-12-17T05:52Z.</p>
+    <table>
+      <thead><tr><th>Field</th><th>Current state</th></tr></thead>
+      <tbody>
+        <tr><td>Next action</td><td>Start <a href="#task-EF1.1">EF1.1</a>: set <code>rust-version</code> and the README badge to the tested toolchain.</td></tr>
+        <tr><td>In progress</td><td>None.</td></tr>
+        <tr><td>Worktree</td><td><code>.worktrees/efficiency</code>, branch <code>efficiency-fixes</code>, HEAD fc74122, clean except this plan.</td></tr>
+        <tr><td>Verification</td><td>Baseline on fc74122 with rustc 1.100.1: <code>make ci</code> exit 0, 88 tests passed. See <a href="proof/efficiency/ef0.1.txt">ef0.1.txt</a>.</td></tr>
+        <tr><td>Running processes</td><td>None.</td></tr>
+        <tr><td>Required reads</td><td>The task block of the next task. <a href="#invariants">Invariants</a>.</td></tr>
+        <tr><td>Unresolved</td><td>None that blocks. The user decides on a push or a pull request after the council.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="outcome">
+    <h2>Outcome</h2>
+    <blockquote>
+      Each of the 30 audit items, each listed defect, and each step of the
+      Rust update has a recorded result: fixed with evidence, partly fixed
+      with the reason, declined with the reason, or <code>UNVERIFIED</code>
+      with the necessary check. The CLI, the server, and the website keep
+      their public behavior, except where a ledger row records the change.
+    </blockquote>
+  </section>
+
+  <section id="architecture">
+    <h2>Architecture</h2>
+    <div class="pair">
+      <figure>
+        <figcaption>Before</figcaption>
+        <svg viewBox="0 0 320 190" role="img" aria-label="Before diagram">
+          <rect x="10" y="10" width="300" height="50" rx="8" fill="none"
+            stroke="currentColor"/>
+          <text x="160" y="32" text-anchor="middle"
+            fill="currentColor">scanner: fixed sleep for the full</text>
+          <text x="160" y="48" text-anchor="middle"
+            fill="currentColor">timeout before each connect</text>
+          <rect x="10" y="70" width="300" height="50" rx="8" fill="none"
+            stroke="currentColor"/>
+          <text x="160" y="92" text-anchor="middle"
+            fill="currentColor">server: one lock owns the state mirror</text>
+          <text x="160" y="108" text-anchor="middle"
+            fill="currentColor">and all BLE I/O</text>
+          <rect x="10" y="130" width="300" height="50" rx="8" fill="none"
+            stroke="currentColor"/>
+          <text x="160" y="152" text-anchor="middle"
+            fill="currentColor">website: JSON strings cross the</text>
+          <text x="160" y="168" text-anchor="middle"
+            fill="currentColor">WASM boundary in each direction</text>
+        </svg>
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <svg viewBox="0 0 320 190" role="img" aria-label="After diagram">
+          <rect x="10" y="10" width="300" height="50" rx="8" fill="none"
+            stroke="currentColor"/>
+          <text x="160" y="32" text-anchor="middle"
+            fill="currentColor">scanner: returns at the first match,</text>
+          <text x="160" y="48" text-anchor="middle"
+            fill="currentColor">the timeout is the upper limit</text>
+          <rect x="10" y="70" width="300" height="50" rx="8" fill="none"
+            stroke="currentColor"/>
+          <text x="160" y="92" text-anchor="middle"
+            fill="currentColor">server: state mirror is read without</text>
+          <text x="160" y="108" text-anchor="middle"
+            fill="currentColor">a wait for BLE I/O</text>
+          <rect x="10" y="130" width="300" height="50" rx="8" fill="none"
+            stroke="currentColor"/>
+          <text x="160" y="152" text-anchor="middle"
+            fill="currentColor">website: typed values cross the</text>
+          <text x="160" y="168" text-anchor="middle"
+            fill="currentColor">WASM boundary, no JSON parser</text>
+        </svg>
+      </figure>
+    </div>
+    <p>The crate graph does not change. The three boxes are the seams that
+      this plan repairs.</p>
+  </section>
+</header>
+
+<main>
+  <section id="scope">
+    <h2>Scope</h2>
+    <p><strong>Owns:</strong> the 30 efficiency items of the audit report
+      of 2026-12-16, the four defects that the report lists, and the Rust
+      update (toolchain, edition, resolver, MSRV, dependencies, Actions
+      versions). Then one <code>autoreview</code> gate and one council
+      review.</p>
+    <p><strong>Does not own:</strong> a push, a pull request, a tag, or a
+      release. The user owns each of these. Hardware tests on a StealthTech
+      system belong to the user.</p>
+    <p><strong>Non-goals:</strong> new features, a JavaScript test
+      framework, a mock BLE adapter, a response-compression layer, a CSS or
+      JavaScript minifier, a change of the server bind address.</p>
+  </section>
+
+  <section id="invariants">
+    <h2>Invariants</h2>
+    <ol>
+      <li>The protocol bytes do not change. The byte literals in the
+        existing encode and decode tests stay as they are.</li>
+      <li><code>sniff</code> and <code>monitor_notifications</code> keep
+        all notifiable characteristics.</li>
+      <li>No push, pull request, tag, or other external write occurs
+        without the authorization of the user.</li>
+      <li>No control command goes to a real device without the agreement of
+        the user. A read-only scan is permitted.</li>
+      <li>No test is weakened, skipped, or deleted to pass a check.</li>
+      <li>A BLE path with no hardware check is recorded as
+        <code>UNVERIFIED</code>, not as passed.</li>
+      <li>The server keeps the bind address <code>0.0.0.0</code>.</li>
+      <li>Commits carry no AI attribution.</li>
+      <li>The primary checkout stays clean and on <code>master</code>.</li>
+    </ol>
+  </section>
+
+  <section id="decisions">
+    <h2>Decisions</h2>
+    <ul>
+      <li><strong>D1.</strong> One branch with local commits. Each major
+        dependency update has its own commit, so one can be reverted
+        alone.</li>
+      <li><strong>D2.</strong> No implementation delegate. One author keeps
+        the council panel on row 3 of the routing file: Sol 6.1, Opus 5.5,
+        Gemini Neon.</li>
+      <li><strong>D3.</strong> "Review" means the <code>autoreview</code>
+        skill.</li>
+      <li><strong>D4.</strong> <code>rust-version</code> is the version that
+        the checks ran on. A lower value would be a claim with no test.</li>
+      <li><strong>D5.</strong> The baseline shows that <code>wasm-opt</code>
+        runs in a local build and gives the same glue size as the live site
+        (19,586 B). The audit hypothesis that CI skips
+        <code>wasm-opt</code> is not correct. The WASM size comes from the
+        code and the toolchain.</li>
+    </ul>
+  </section>
+
+  <section id="ledger">
+    <h2>Status ledger</h2>
+    <!-- One row per task, on one line. The evidence cell leads with the
+         current result. -->
+    <table>
+      <thead>
+        <tr><th>ID</th><th>Task</th><th>Status</th><th>Evidence</th></tr>
+      </thead>
+      <tbody>
+        <tr id="EF0.1" data-status="done"><td>EF0.1</td><td>Baseline: pin the commit, record checks and sizes.</td><td><code>done</code></td><td>2026-12-16. fc74122, rustc 1.100.1. <code>make ci</code> exit 0, 88 passed (57 protocol, 29 wasm, 2 doc). Binary 5,103,824 B. WASM 176,899 B raw, 73,978 B gzip. Export 435,308 B raw. <a href="proof/efficiency/ef0.1.txt">ef0.1.txt</a>.</td></tr>
+        <tr id="EF1.1" data-status="todo"><td>EF1.1</td><td>Rust update: toolchain 1.100.1, <code>rust-version</code>, README badge.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF1.2" data-status="todo"><td>EF1.2</td><td>Rust update: edition 2024 and resolver 3.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF1.3" data-status="todo"><td>EF1.3</td><td>Rust update: compatible dependency updates.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF1.4" data-status="todo"><td>EF1.4</td><td>Rust update: btleplug 0.11 to 0.13.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF1.5" data-status="todo"><td>EF1.5</td><td>Rust update: uniffi 0.29 to 0.33.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF1.6" data-status="todo"><td>EF1.6</td><td>Rust update: tower-http (update or removal with EF8.3).</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF1.7" data-status="todo"><td>EF1.7</td><td>Rust update: GitHub Actions major versions.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF2.1" data-status="todo"><td>EF2.1</td><td>Items 1 and 6: scan returns at the first match, also for <code>--address</code>.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF2.2" data-status="todo"><td>EF2.2</td><td>Item 2: server reconnect without a full 5 s scan.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF2.3" data-status="todo"><td>EF2.3</td><td>Item 7: bridge connect without a fixed 10 s scan.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF2.4" data-status="todo"><td>EF2.4</td><td>Item 8: connect returns when the state burst is complete, 500 ms is the limit.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF2.5" data-status="todo"><td>EF2.5</td><td>Item 9: first reconnect attempt has no delay.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF2.6" data-status="todo"><td>EF2.6</td><td>Item 10: service filter on the scan (needs a hardware test).</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF3.1" data-status="todo"><td>EF3.1</td><td>Item 3: stop the notification forwarder task at disconnect and reconnect.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF3.2" data-status="todo"><td>EF3.2</td><td>Item 11: state reads do not wait for BLE I/O.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF3.3" data-status="todo"><td>EF3.3</td><td>Item 12: one JSON serialization per notification, none with no client.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF3.4" data-status="todo"><td>EF3.4</td><td>Item 13: one task per WebSocket, a slow client keeps its stream.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF3.5" data-status="todo"><td>EF3.5</td><td>Item 14: control path subscribes to UpStream only, one copy of the subscribe code.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF3.6" data-status="todo"><td>EF3.6</td><td>Item 15: static files with no copy and with an ETag.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF4.1" data-status="todo"><td>EF4.1</td><td>Item 4: smaller WASM (size profile, unused features).</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF4.2" data-status="todo"><td>EF4.2</td><td>Item 16: typed values across the WASM boundary.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF4.3" data-status="todo"><td>EF4.3</td><td>Item 17: preload the module graph, remove the fixed 120 ms wait.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF4.4" data-status="todo"><td>EF4.4</td><td>Item 18: service worker for the exported site.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF4.5" data-status="todo"><td>EF4.5</td><td>Item 19: Google tag loads late, and not in server mode.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF4.6" data-status="todo"><td>EF4.6</td><td>Item 20: doc styles leave the app stylesheet.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF5.1" data-status="todo"><td>EF5.1</td><td>Item 5 and the standby defect: connected branch runs on a state change only.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF5.2" data-status="todo"><td>EF5.2</td><td>Item 21: <code>updateUI</code> uses cached nodes.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF5.3" data-status="todo"><td>EF5.3</td><td>Item 22: the log does no DOM work while its card is closed.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF5.4" data-status="todo"><td>EF5.4</td><td>Item 23: no <code>localStorage</code> read in hot paths.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF5.5" data-status="todo"><td>EF5.5</td><td>Item 24: a profile is one request in server mode.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF5.6" data-status="todo"><td>EF5.6</td><td>Item 25: card drag measures the cards one time.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF5.7" data-status="todo"><td>EF5.7</td><td>Item 26: idle WebSocket work and <code>transition: all</code>.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF6.1" data-status="todo"><td>EF6.1</td><td>Item 27: the binary embeds the doc pages only.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF6.2" data-status="todo"><td>EF6.2</td><td>Item 28: release profile, tokio features, runtime.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF6.3" data-status="todo"><td>EF6.3</td><td>Item 29: CI builds one time, with a smaller cache and a pinned wasm-pack.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF7.1" data-status="todo"><td>EF7.1</td><td>Item 30: small items (packet buffer, characteristic cache, address compare, clones, boxed future, enum parsing, unused config).</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF8.1" data-status="todo"><td>EF8.1</td><td>Defect: macOS release runners that do not exist.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF8.2" data-status="todo"><td>EF8.2</td><td>Defect: release binaries have no WASM.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF8.3" data-status="todo"><td>EF8.3</td><td>Defect: server accepts requests from each origin.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF9.1" data-status="todo"><td>EF9.1</td><td>Final checks and measurements.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF9.2" data-status="todo"><td>EF9.2</td><td>Review gate: <code>autoreview</code>.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF9.3" data-status="todo"><td>EF9.3</td><td>Council review.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF9.4" data-status="todo"><td>EF9.4</td><td>Cleanup after the final pull request merges: delete this plan, its proof root, and its index entry.</td><td><code>todo</code></td><td></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="tasks">
+    <h2>Tasks</h2>
+
+    <p>The tasks run in ledger order in one worktree. The standard
+      verification for each code task is <code>make ci</code> plus
+      <code>make wasm-embed</code>. A task block gives only what it
+      adds.</p>
+
+    <h3 id="task-EF0.1">EF0.1 Baseline</h3>
+    <ul>
+      <li><strong>Steps:</strong> pin fc74122, update the toolchain, run
+        the checks, build the release binary and the WASM, export the
+        site, record the sizes.</li>
+      <li><strong>Acceptance:</strong> the proof file holds each command
+        and result.</li>
+      <li><strong>Verification:</strong> <code>make ci</code>,
+        <code>make wasm-embed</code>, <code>make release</code>,
+        <code>stealthtech export</code>.</li>
+    </ul>
+
+    <h3 id="task-EF1.1">EF1.1 Toolchain and MSRV</h3>
+    <ul>
+      <li><strong>Steps:</strong> set <code>rust-version</code> to the
+        tested version. Update the README badge.</li>
+      <li><strong>Acceptance:</strong> <code>cargo metadata</code> shows the
+        new <code>rust_version</code>. The badge shows the same value.</li>
+      <li><strong>Verification:</strong> <code>make ci</code>.</li>
+    </ul>
+
+    <h3 id="task-EF1.2">EF1.2 Edition 2024 and resolver 3</h3>
+    <ul>
+      <li><strong>Steps:</strong> run <code>cargo fix --edition</code>, set
+        the edition and the resolver, then examine each
+        <code>if let</code> and tail expression that holds a lock guard.</li>
+      <li><strong>Acceptance:</strong> the workspace builds with edition
+        2024. No lock guard changes its scope without a note in the
+        evidence cell.</li>
+      <li><strong>Verification:</strong> <code>make ci</code>,
+        <code>make wasm-embed</code>.</li>
+    </ul>
+
+    <h3 id="task-EF1.3">EF1.3 Compatible dependency updates</h3>
+    <ul>
+      <li><strong>Steps:</strong> <code>cargo update</code>.</li>
+      <li><strong>Acceptance:</strong> <code>cargo update --dry-run</code>
+        shows no compatible update for a direct dependency.</li>
+      <li><strong>Verification:</strong> <code>make ci</code>,
+        <code>make wasm-embed</code>.</li>
+    </ul>
+
+    <h3 id="task-EF1.4">EF1.4 btleplug 0.13</h3>
+    <ul>
+      <li><strong>Steps:</strong> read the change log of 0.12 and 0.13.
+        Update. Read again the code locations that the audit used:
+        <code>characteristics()</code>, the notification channel and its
+        capacity, the stream lifetime, the scan filter, the central
+        events.</li>
+      <li><strong>Acceptance:</strong> the workspace builds. The evidence
+        cell records what changed in those locations.</li>
+      <li><strong>Verification:</strong> <code>make ci</code>.
+        BLE behavior on hardware is <code>UNVERIFIED</code>.</li>
+    </ul>
+
+    <h3 id="task-EF1.5">EF1.5 uniffi 0.33</h3>
+    <ul>
+      <li><strong>Steps:</strong> read the change log. Update. Build the
+        bridge.</li>
+      <li><strong>Acceptance:</strong> <code>cargo build -p
+        libstealthtech-bridge</code> exits 0.</li>
+      <li><strong>Verification:</strong> <code>make ci</code>.</li>
+    </ul>
+
+    <h3 id="task-EF1.6">EF1.6 tower-http</h3>
+    <ul>
+      <li><strong>Steps:</strong> tower-http supplies only
+        <code>CorsLayer</code>. If <a href="#task-EF8.3">EF8.3</a> removes
+        that layer, remove the dependency. If not, update to 0.7.</li>
+      <li><strong>Acceptance:</strong> the dependency is absent or
+        current.</li>
+      <li><strong>Verification:</strong> <code>make ci</code>.</li>
+    </ul>
+
+    <h3 id="task-EF1.7">EF1.7 Actions versions</h3>
+    <ul>
+      <li><strong>Steps:</strong> read the breaking notes of each major
+        version. Update the three workflows together with
+        <a href="#task-EF6.3">EF6.3</a>.</li>
+      <li><strong>Acceptance:</strong> <code>actionlint</code> exits 0.
+        A run on GitHub is <code>UNVERIFIED</code> until a push.</li>
+      <li><strong>Verification:</strong> <code>actionlint</code>.</li>
+    </ul>
+
+    <h3 id="task-EF2.1">EF2.1 Early scan exit</h3>
+    <ul>
+      <li><strong>Problem:</strong> each command sleeps for the full scan
+        timeout (5 s) before it connects, also with
+        <code>--address</code>.</li>
+      <li><strong>Steps:</strong> add a scanner method that follows the
+        adapter events and returns at the first device that matches. Keep
+        the timeout as the upper limit. Keep <code>scan</code> and
+        <code>scan_all</code> for the list commands.</li>
+      <li><strong>Acceptance:</strong> <code>find_and_connect</code> has no
+        fixed sleep. The match rule is a pure function with a suite
+        test.</li>
+      <li><strong>Fail-before:</strong> no seam for the timing: the adapter
+        is hardware. A read-only <code>stealthtech scan</code> can give a
+        timing probe. The connect path is <code>UNVERIFIED</code>.</li>
+    </ul>
+
+    <h3 id="task-EF2.2">EF2.2 Server reconnect</h3>
+    <ul>
+      <li><strong>Problem:</strong> the reconnect button runs a full 5 s
+        scan, then <code>/api/connect</code> removes the device from the
+        cache.</li>
+      <li><strong>Steps:</strong> <code>/api/connect</code> uses the cached
+        device when present. If absent, it finds the device by address on
+        the same <code>Scanner</code> with an early exit.
+        <code>app.js</code> stops the scan call before connect.</li>
+      <li><strong>Acceptance:</strong> <code>autoReconnect</code> makes one
+        request. The same adapter object scans and connects.</li>
+      <li><strong>Fail-before:</strong> no seam without hardware.
+        <code>UNVERIFIED</code>.</li>
+    </ul>
+
+    <h3 id="task-EF2.3">EF2.3 Bridge connect</h3>
+    <ul>
+      <li><strong>Steps:</strong> use the early-exit method by address in
+        <code>connect(address)</code>.</li>
+      <li><strong>Acceptance:</strong> no fixed 10 s scan in the connect
+        path. The uniffi interface does not change.</li>
+    </ul>
+
+    <h3 id="task-EF2.4">EF2.4 Connect burst wait</h3>
+    <ul>
+      <li><strong>Steps:</strong> stop the wait when the expected state
+        fields are present. Keep 500 ms as the limit.</li>
+      <li><strong>Acceptance:</strong> the response of
+        <code>/api/connect</code> keeps the same fields, with the firmware
+        when the device sends it in the limit.</li>
+      <li><strong>Fail-before:</strong> the completeness rule is a pure
+        function with a suite test. The timing is
+        <code>UNVERIFIED</code>.</li>
+    </ul>
+
+    <h3 id="task-EF2.5">EF2.5 Reconnect delay</h3>
+    <ul>
+      <li><strong>Steps:</strong> make the first attempt with no delay.
+        Keep the exponential delay between later attempts.</li>
+      <li><strong>Acceptance:</strong> the delay schedule is a pure
+        function with a suite test: attempt 1 has zero delay.</li>
+    </ul>
+
+    <h3 id="task-EF2.6">EF2.6 Scan service filter</h3>
+    <ul>
+      <li><strong>Steps:</strong> decide from evidence only. The
+        advertisement content is an open question in
+        <code>docs/reverse-engineering.md</code>. A filter that the device
+        does not match would hide the device.</li>
+      <li><strong>Acceptance:</strong> the row records the decision and the
+        hardware check that can change it.</li>
+    </ul>
+
+    <h3 id="task-EF3.1">EF3.1 Forwarder task</h3>
+    <ul>
+      <li><strong>Problem:</strong> each connect starts a task that does
+        not stop.</li>
+      <li><strong>Steps:</strong> keep the task handle in the server state.
+        Abort it at disconnect and before a new connect.</li>
+      <li><strong>Acceptance:</strong> at most one forwarder task exists.
+        No seam without hardware: <code>UNVERIFIED</code> at run time.</li>
+    </ul>
+
+    <h3 id="task-EF3.2">EF3.2 State without the device lock</h3>
+    <ul>
+      <li><strong>Steps:</strong> give the state mirror its own owner, so
+        <code>GET /api/state</code> and the forwarder do not wait for a BLE
+        write or a reconnect.</li>
+      <li><strong>Acceptance:</strong> <code>get_state</code> takes no
+        lock that a BLE operation holds.</li>
+    </ul>
+
+    <h3 id="task-EF3.3">EF3.3 Notification message</h3>
+    <ul>
+      <li><strong>Steps:</strong> one typed message, serialized one time,
+        and only when a WebSocket client exists. The JSON fields stay the
+        same.</li>
+      <li><strong>Acceptance:</strong> a suite test compares the
+        serialized message with a literal JSON value.</li>
+    </ul>
+
+    <h3 id="task-EF3.4">EF3.4 WebSocket task</h3>
+    <ul>
+      <li><strong>Steps:</strong> one loop per socket with
+        <code>select!</code>. A lagged receiver continues.</li>
+      <li><strong>Acceptance:</strong> no second task per socket. A
+        <code>Lagged</code> error does not end the stream.</li>
+    </ul>
+
+    <h3 id="task-EF3.5">EF3.5 Subscribe to UpStream only</h3>
+    <ul>
+      <li><strong>Steps:</strong> the control path subscribes to UpStream
+        only. <code>monitor_notifications</code> keeps all characteristics
+        and shares the subscribe code.</li>
+      <li><strong>Acceptance:</strong> invariant 2 holds. Hardware check
+        <code>UNVERIFIED</code>. The Web Bluetooth path already uses
+        UpStream only.</li>
+    </ul>
+
+    <h3 id="task-EF3.6">EF3.6 Static files</h3>
+    <ul>
+      <li><strong>Steps:</strong> send borrowed bytes with no copy. Send
+        an ETag. Answer <code>If-None-Match</code> with 304.</li>
+      <li><strong>Acceptance:</strong> suite tests on the handler: a match
+        gives 304 with no body, no match gives 200 with the ETag.</li>
+      <li><strong>Fail-before:</strong> the 304 test fails before the
+        change (the handler returns 200).</li>
+    </ul>
+
+    <h3 id="task-EF4.1">EF4.1 WASM size</h3>
+    <ul>
+      <li><strong>Steps:</strong> size profile for the WASM build. Remove
+        unused crate features. Measure.</li>
+      <li><strong>Acceptance:</strong> the gzip size of the WASM is lower
+        than 73,978 B. The proof file records the number.</li>
+    </ul>
+
+    <h3 id="task-EF4.2">EF4.2 Typed WASM boundary</h3>
+    <ul>
+      <li><strong>Steps:</strong> exports that take an action and a value
+        and return bytes, and a state object that takes notification
+        bytes. Keep the byte literals of the tests.</li>
+      <li><strong>Acceptance:</strong> <code>bluetooth.js</code> has no
+        <code>JSON.parse</code> on the command or notification path. The
+        ported tests keep their expected bytes.</li>
+    </ul>
+
+    <h3 id="task-EF4.3">EF4.3 Load order</h3>
+    <ul>
+      <li><strong>Steps:</strong> <code>modulepreload</code> and
+        <code>preload</code> tags. Register the transport before the WASM
+        is ready. Replace the 120 ms timer with an event.</li>
+      <li><strong>Acceptance:</strong> a browser check shows no console
+        error and the correct mode in the exported site and in server
+        mode.</li>
+    </ul>
+
+    <h3 id="task-EF4.4">EF4.4 Service worker</h3>
+    <ul>
+      <li><strong>Steps:</strong> the export writes a worker with a build
+        hash and a precache list. The page registers it only when
+        exported. Own commit.</li>
+      <li><strong>Acceptance:</strong> a second load works offline. A new
+        build hash replaces the old cache. Server mode registers no
+        worker.</li>
+    </ul>
+
+    <h3 id="task-EF4.5">EF4.5 Google tag</h3>
+    <ul>
+      <li><strong>Steps:</strong> load the tag after the page load, and
+        only on the exported site.</li>
+      <li><strong>Acceptance:</strong> server mode makes no request to
+        Google. Events before the tag loads stay in the queue.</li>
+    </ul>
+
+    <h3 id="task-EF4.6">EF4.6 Doc styles</h3>
+    <ul>
+      <li><strong>Steps:</strong> move the doc rules to a doc stylesheet
+        that only the doc pages load. No minifier.</li>
+      <li><strong>Acceptance:</strong> the app loads no <code>doc-</code>
+        rule. The doc pages look the same.</li>
+    </ul>
+
+    <h3 id="task-EF5.1">EF5.1 Connected branch and standby</h3>
+    <ul>
+      <li><strong>Problem:</strong> in server mode each notification has
+        <code>connected: true</code>. Each one sends an analytics event
+        and enables the controls, also in standby.</li>
+      <li><strong>Steps:</strong> run the connected branch only when the
+        connection state changes. Set the control state from the
+        connection and the power state together.</li>
+      <li><strong>Acceptance:</strong> a browser probe with a counted
+        <code>gtag</code>: two updates with <code>connected: true</code>
+        give one <code>device_connected</code> event. In standby only the
+        power button is enabled.</li>
+    </ul>
+
+    <h3 id="task-EF5.2">EF5.2 Cached nodes</h3>
+    <ul>
+      <li><strong>Steps:</strong> query the node lists one time. Join the
+        updates of one frame.</li>
+      <li><strong>Acceptance:</strong> <code>updateUI</code> contains no
+        selector query on the notification path.</li>
+    </ul>
+
+    <h3 id="task-EF5.3">EF5.3 Log</h3>
+    <ul>
+      <li><strong>Steps:</strong> keep entries in memory. Render when the
+        card is open. One time formatter.</li>
+      <li><strong>Acceptance:</strong> with the card closed, a
+        notification adds no DOM node. When the card opens, the entries
+        are there.</li>
+    </ul>
+
+    <h3 id="task-EF5.4">EF5.4 Storage in hot paths</h3>
+    <ul>
+      <li><strong>Steps:</strong> memory copies for the tip counters, the
+        profiles, and the collapsed state. Write on change only.</li>
+      <li><strong>Acceptance:</strong> a command causes no
+        <code>localStorage</code> read.</li>
+    </ul>
+
+    <h3 id="task-EF5.5">EF5.5 Profile batch</h3>
+    <ul>
+      <li><strong>Steps:</strong> one server endpoint that applies a list
+        of actions in order. The transport offers an optional batch
+        send.</li>
+      <li><strong>Acceptance:</strong> a profile in server mode is one
+        HTTP request. The Web Bluetooth path keeps its order of
+        writes.</li>
+    </ul>
+
+    <h3 id="task-EF5.6">EF5.6 Card drag</h3>
+    <ul>
+      <li><strong>Steps:</strong> measure the card rectangles at drag
+        start and after a reorder, not on each pointer move.</li>
+      <li><strong>Acceptance:</strong> the move handler has no layout read
+        for all cards.</li>
+    </ul>
+
+    <h3 id="task-EF5.7">EF5.7 Idle WebSocket and transitions</h3>
+    <ul>
+      <li><strong>Steps:</strong> do not parse messages while the server
+        transport is inactive. Name the properties in each
+        transition.</li>
+      <li><strong>Acceptance:</strong> <code>style.css</code> has no
+        <code>transition: all</code>.</li>
+    </ul>
+
+    <h3 id="task-EF6.1">EF6.1 Embedded docs</h3>
+    <ul>
+      <li><strong>Steps:</strong> limit <code>DocFiles</code> to the
+        Markdown pages. Exclude <code>plans/</code>.</li>
+      <li><strong>Acceptance:</strong> a suite test: the embed has each
+        page of <code>DOC_PAGES</code> and no <code>screenshot.png</code>.</li>
+      <li><strong>Fail-before:</strong> the test fails before the change
+        (the PNG is present).</li>
+    </ul>
+
+    <h3 id="task-EF6.2">EF6.2 Release profile and runtime</h3>
+    <ul>
+      <li><strong>Steps:</strong> <code>codegen-units = 1</code>. Only the
+        tokio features in use. Measure the binary.</li>
+      <li><strong>Acceptance:</strong> the proof file records the binary
+        size before and after.</li>
+    </ul>
+
+    <h3 id="task-EF6.3">EF6.3 CI structure</h3>
+    <ul>
+      <li><strong>Steps:</strong> read one recent CI log first. One build
+        per job, a dependency cache, a pinned wasm-pack install.</li>
+      <li><strong>Acceptance:</strong> <code>actionlint</code> exits 0. A
+        run on GitHub is <code>UNVERIFIED</code> until a push.</li>
+    </ul>
+
+    <h3 id="task-EF7.1">EF7.1 Small items</h3>
+    <ul>
+      <li><strong>Steps:</strong> give each of the seven sub-items a
+        result in the evidence cell. Prefer changes that add to the public
+        interface.</li>
+      <li><strong>Acceptance:</strong> the existing protocol tests pass
+        with no change to their expected values.</li>
+    </ul>
+
+    <h3 id="task-EF8.1">EF8.1 Release runners</h3>
+    <ul>
+      <li><strong>Steps:</strong> replace <code>macos-13</code> and
+        <code>macos-14</code> with current labels.</li>
+      <li><strong>Acceptance:</strong> <code>actionlint</code> exits 0.
+        <code>UNVERIFIED</code> until a tag.</li>
+    </ul>
+
+    <h3 id="task-EF8.2">EF8.2 Release WASM</h3>
+    <ul>
+      <li><strong>Steps:</strong> build the WASM one time in the release
+        workflow and embed it in each binary.</li>
+      <li><strong>Acceptance:</strong> each matrix job has the two
+        <code>pkg</code> files before <code>cargo build</code>.
+        <code>UNVERIFIED</code> until a tag.</li>
+    </ul>
+
+    <h3 id="task-EF8.3">EF8.3 Cross-origin requests</h3>
+    <ul>
+      <li><strong>Steps:</strong> confirm that no consumer in the
+        repository calls the API from a different origin. Remove the
+        permissive CORS layer. Keep the bind address.</li>
+      <li><strong>Acceptance:</strong> a suite test: a preflight request
+        from a different origin gets no
+        <code>access-control-allow-origin</code> header.</li>
+      <li><strong>Fail-before:</strong> the test fails before the change
+        (the header is <code>*</code>).</li>
+    </ul>
+
+    <h3 id="task-EF9.1">EF9.1 Final checks</h3>
+    <ul>
+      <li><strong>Steps:</strong> run all checks on the final commit.
+        Measure the sizes again. Check the exported site and server mode
+        in a browser.</li>
+      <li><strong>Acceptance:</strong> <code>make ci</code>,
+        <code>make wasm-embed</code>, and <code>actionlint</code> exit 0.
+        The proof file compares before and after.</li>
+    </ul>
+
+    <h3 id="task-EF9.2">EF9.2 Review gate</h3>
+    <ul>
+      <li><strong>Steps:</strong> follow the <code>autoreview</code>
+        skill. Fix confirmed defects.</li>
+      <li><strong>Acceptance:</strong> the evidence cell records the
+        verdict.</li>
+    </ul>
+
+    <h3 id="task-EF9.3">EF9.3 Council</h3>
+    <ul>
+      <li><strong>Steps:</strong> follow the <code>council</code> skill
+        with the panel of decision D2. Verify each finding. Fix confirmed
+        defects in scope.</li>
+      <li><strong>Acceptance:</strong> the evidence cell records each
+        member, each score, and the round count.</li>
+    </ul>
+
+    <h3 id="task-EF9.4">EF9.4 Cleanup</h3>
+    <ul>
+      <li><strong>Steps:</strong> confirm the merge of the final pull
+        request, then delete the plan, the proof root, and the index
+        entry.</li>
+      <li><strong>Acceptance:</strong> the repository holds no reference to
+        this plan.</li>
+      <li><strong>Verification:</strong> search the repository for
+        <code>efficiency-plan</code>.</li>
+    </ul>
+  </section>
+
+  <section id="goal">
+    <h2>Goal</h2>
+    <pre><code>Execute docs/plans/efficiency-plan.html to completion. This is a
+whole-plan goal, not a single-task goal. Read the compact plan fully, then
+the in-progress task contracts and relevant current proof. Required
+reference owners: ~/.agents/AGENTS.md (user rules), ~/.agents/model-routing.md
+(delegates and council panel), the testing, autoreview, and council skills.
+Work in /Users/jack/src/github.com/jackspirou/libstealthtech/.worktrees/efficiency
+on branch efficiency-fixes. Chat history is not progress state. Resume from
+Current resume state, the ledger, and verified git state.
+Use history only to answer a specific evidence question.
+Resume active tasks first. Start a task when its dependencies are complete.
+Run the tasks in ledger order. No implementation delegate (decision D2).
+For behavior changes, use the testing skill and see the test fail first.
+Record the failure for a change to existing behavior. Verify the result
+against the task criteria. Put only probes and measurements in proof files.
+Update the ledger, log, and resume state with results and source revisions.
+Follow the commit policy for both work and plan changes.
+Mark unnecessary tasks no-action with a reason. Record blockers and continue
+with eligible work. Stay within the authorized scope. Binding constraints:
+the nine invariants and the non-goals of this plan. Commit policy: local
+commits on efficiency-fixes, one per task or coherent group, each major
+dependency update alone, plan changes in separate commits with the subject
+prefix "plan:", no AI attribution, no push, no pull request, no tag. Stop
+only at a valid stop state from the plans skill. Before you stop, update the
+ledger and the log, and replace Current resume state. The status line links
+to its exact next action. The goal is met when each ledger row except EF9.4
+is terminal, make ci and make wasm-embed and actionlint exit 0 on HEAD, the
+autoreview verdict and the council table are in the ledger, and the final
+reply gives the user each result with the UNVERIFIED items.</code></pre>
+  </section>
+
+  <section id="execution-log">
+    <h2>Execution log</h2>
+    <p>History: none. Move older rows unchanged to the proof root when the
+      context budget requires it. Keep a link here.</p>
+    <!-- Append short rows at the end of this table.
+         This section stays last in the file. -->
+    <table>
+      <thead>
+        <tr><th>Date</th><th>Item</th><th>Action</th><th>Evidence</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>2026-12-16</td><td>meta</td><td>authored</td><td>Plan authored from the audit report. Worktree created at fc74122.</td></tr>
+        <tr><td>2026-12-16</td><td>EF0.1</td><td>baseline</td><td>rustup stable 1.96.1 to 1.100.1. <code>make ci</code> exit 0, 88 passed. Sizes in ef0.1.txt.</td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+
+</body>
+</html>
