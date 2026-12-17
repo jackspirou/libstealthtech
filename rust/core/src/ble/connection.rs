@@ -85,6 +85,9 @@ impl Default for ConnectionConfig {
     }
 }
 
+/// The time limit for the cancel of a connection attempt that failed.
+const CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Managed BLE connection to a StealthTech center channel.
 ///
 /// Provides reliable read/write operations with automatic reconnection,
@@ -122,29 +125,74 @@ impl Connection {
     }
 
     /// Establish the initial BLE connection and discover GATT services.
+    ///
+    /// A connection that fails leaves no link, and the state is
+    /// `Disconnected`.
     pub async fn connect(&mut self) -> anyhow::Result<()> {
         self.state_tx.send_replace(ConnectionState::Connecting);
 
         info!("Connecting to StealthTech center channel...");
 
-        // Connect with timeout
-        tokio::time::timeout(self.config.connect_timeout, self.peripheral.connect())
-            .await
-            .map_err(|_| anyhow::anyhow!("Connection timed out"))??;
-
-        // Discover GATT services
-        tokio::time::timeout(
-            self.config.discovery_timeout,
-            self.peripheral.discover_services(),
-        )
-        .await
-        .map_err(|_| anyhow::anyhow!("Service discovery timed out"))??;
-        self.characteristics = Arc::new(self.peripheral.characteristics());
+        if let Err(e) = self.attempt().await {
+            self.state_tx.send_replace(ConnectionState::Disconnected);
+            return Err(e);
+        }
 
         self.state_tx.send_replace(ConnectionState::Connected);
         info!("Connected and services discovered");
 
         Ok(())
+    }
+
+    /// One connection attempt: the link, then the GATT services.
+    ///
+    /// An attempt that fails leaves no link and no pending connection. The
+    /// system continues a connection after its time limit here, and the link
+    /// comes up later with no owner. The device does not advertise while it
+    /// has a link, so the next search does not find it.
+    async fn attempt(&mut self) -> anyhow::Result<()> {
+        match tokio::time::timeout(self.config.connect_timeout, self.peripheral.connect()).await {
+            Ok(Ok(())) => {}
+            // The system gave the error, so it has no pending connection.
+            Ok(Err(e)) => return Err(e.into()),
+            Err(_) => {
+                self.cancel().await;
+                anyhow::bail!("Connection timed out");
+            }
+        }
+
+        let discovery = tokio::time::timeout(
+            self.config.discovery_timeout,
+            self.peripheral.discover_services(),
+        )
+        .await;
+        match discovery {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                self.cancel().await;
+                return Err(e.into());
+            }
+            Err(_) => {
+                self.cancel().await;
+                anyhow::bail!("Service discovery timed out");
+            }
+        }
+        self.characteristics = Arc::new(self.peripheral.characteristics());
+
+        Ok(())
+    }
+
+    /// Close the link of an attempt that failed, or stop the connection that
+    /// the system continues.
+    ///
+    /// The cancel has a time limit, because the system can give no answer
+    /// for a peripheral that has no link and no pending connection.
+    async fn cancel(&self) {
+        match tokio::time::timeout(CANCEL_TIMEOUT, self.peripheral.disconnect()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => warn!(error = %e, "Cancel of the connection attempt failed"),
+            Err(_) => warn!("Cancel of the connection attempt timed out"),
+        }
     }
 
     /// Disconnect from the device.
@@ -284,40 +332,14 @@ impl Connection {
             let _ = self.peripheral.disconnect().await;
             tokio::time::sleep(Duration::from_millis(200)).await;
 
-            match tokio::time::timeout(self.config.connect_timeout, self.peripheral.connect()).await
-            {
-                Ok(Ok(())) => {
-                    // Re-discover services after reconnection
-                    match tokio::time::timeout(
-                        self.config.discovery_timeout,
-                        self.peripheral.discover_services(),
-                    )
-                    .await
-                    {
-                        Ok(Ok(())) => {
-                            self.characteristics = Arc::new(self.peripheral.characteristics());
-                            self.subscribe_again().await;
-                            self.state_tx.send_replace(ConnectionState::Connected);
-                            info!(attempt, "Reconnected successfully");
-                            return Ok(());
-                        }
-                        Ok(Err(e)) => {
-                            error!(attempt, error = %e, "Service discovery failed after the reconnection");
-                        }
-                        Err(_) => {
-                            error!(
-                                attempt,
-                                "Service discovery timed out after the reconnection"
-                            );
-                        }
-                    }
+            match self.attempt().await {
+                Ok(()) => {
+                    self.subscribe_again().await;
+                    self.state_tx.send_replace(ConnectionState::Connected);
+                    info!(attempt, "Reconnected successfully");
+                    return Ok(());
                 }
-                Ok(Err(e)) => {
-                    error!(attempt, error = %e, "Reconnection attempt failed");
-                }
-                Err(_) => {
-                    error!(attempt, "Reconnection attempt timed out");
-                }
+                Err(e) => error!(attempt, error = %e, "Reconnection attempt failed"),
             }
         }
 
