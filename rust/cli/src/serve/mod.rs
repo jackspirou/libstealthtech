@@ -80,9 +80,10 @@ pub fn export(output: &Path) -> anyhow::Result<()> {
 /// The files of the exported site, but not its service worker.
 fn site_files() -> anyhow::Result<Vec<SiteFile>> {
     // The embedded files that the app page loads in standalone Web Bluetooth mode
-    const APP_FILES: [&str; 9] = [
+    const APP_FILES: [&str; 10] = [
         "style.css",
         "shared.js",
+        "profiles.js",
         "layout.js",
         "settings.js",
         "bluetooth.js",

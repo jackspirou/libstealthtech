@@ -2,6 +2,8 @@
 // StealthTech Remote -- Shared Module
 // Theme, toast, log, mode switching, transport abstraction,
 // and unified control handlers.
+// The page scripts (profiles.js, layout.js, settings.js) and the transports
+// (app.js, bluetooth.js) load after this file and use window.StealthTech.
 // ============================================================================
 
 (function () {
@@ -40,13 +42,6 @@
   var subStatus = $("#subwoofer-status");
   var mediaControls = $("#media-controls");
   var connectionSummary = $("#connection-summary");
-
-  // Profile elements
-  var profileButtonsContainer = $("#profile-buttons");
-  var newProfileBtn = $("#new-profile-btn");
-  var profileEmpty = $("#profile-empty");
-  // renderProfiles() makes these buttons and owns the list
-  var profileButtons = [];
 
   // Button groups. The page has these from the start, so the lists are constant.
   var inputButtons = $$("[data-input]");
@@ -373,6 +368,21 @@
   // script does not load, the event occurs with the transports that did.
   document.addEventListener("DOMContentLoaded", resolveTransports);
 
+  // ---------- Sound profiles ----------
+
+  // profiles.js owns the sound profiles and registers its functions here.
+  // Until then, the controls work with no profile.
+  var soundProfiles = {
+    // True during a profile transition, when the reports are stale
+    applying: function () {
+      return false;
+    },
+    setEnabled: function () {},
+    valuesShown: function () {},
+    controlChanged: function () {},
+    deviceDisconnected: function () {},
+  };
+
   // ---------- Controls enabled/disabled ----------
 
   // The connection and the power state that the UI shows. Each is null until
@@ -403,12 +413,12 @@
     Object.keys(toggles).forEach(function (key) {
       toggles[key].el.disabled = key === "power" ? !powerEnabled : !enabled;
     });
-    [inputButtons, modeButtons, shapeButtons, profileButtons].forEach(function (buttons) {
+    [inputButtons, modeButtons, shapeButtons].forEach(function (buttons) {
       buttons.forEach(function (btn) {
         btn.disabled = !enabled;
       });
     });
-    if (newProfileBtn) newProfileBtn.disabled = !enabled;
+    soundProfiles.setEnabled(enabled);
     mediaButtons.forEach(function (cfg) {
       if (cfg.el) cfg.el.disabled = !enabled;
     });
@@ -514,12 +524,7 @@
       if (connectionSummary) connectionSummary.innerHTML = '<span class="card-summary-dot"></span>Disconnected';
       trackEvent("device_disconnected");
       devicePoweredOn = null;
-      _defaultInitialized = false;
-      defaultProfile = null;
-      _endTransition();
-      _profileGeneration++;
-      saveActiveProfileName(null);
-      renderProfiles();
+      soundProfiles.deviceDisconnected();
       document.title = "StealthTech Remote";
 
       // Update card state
@@ -574,7 +579,7 @@
     var input = state.input ? inputNormalize[state.input] || state.input : null;
     // The reports during a profile transition are stale. The success handler
     // of sendProfileCommands sets the sliders, the input, and the sound mode.
-    if (!applyingProfile) {
+    if (!soundProfiles.applying()) {
       Object.keys(sliderStateKeys).forEach(function (key) {
         var value = state[sliderStateKeys[key]];
         if (value != null && !sliders[key]._dragging && !sliders[key]._pending) view.sliders[key] = value;
@@ -603,7 +608,7 @@
     }
 
     // A transition can start between the report and the frame that shows it
-    if (!applyingProfile) {
+    if (!soundProfiles.applying()) {
       Object.keys(view.sliders).forEach(function (key) {
         setSlider(key, view.sliders[key]);
       });
@@ -617,10 +622,7 @@
       }
     }
 
-    // Capture default profile during initialization (connect); after that, only autoUpdateActiveProfile can update it
-    if (!_defaultInitialized && !applyingProfile) {
-      defaultProfile = buildProfileFromSliders();
-    }
+    soundProfiles.valuesShown();
 
     if (view.shape != null) {
       shapeButtons.forEach(function (btn) {
@@ -764,7 +766,7 @@
           slider._committed = value;
           slider._pending = false;
           if (state) updateUI(state);
-          autoUpdateActiveProfile();
+          soundProfiles.controlChanged();
           trackSuccess();
           trackEvent("slider_change", { slider: key, value: value });
         })
@@ -828,7 +830,7 @@
       t.send("input", input)
         .then(function (state) {
           if (state) updateUI(state);
-          autoUpdateActiveProfile();
+          soundProfiles.controlChanged();
           trackSuccess();
           trackEvent("input_select", { input: input });
         })
@@ -858,7 +860,7 @@
       t.send("mode", mode)
         .then(function (state) {
           if (state) updateUI(state);
-          autoUpdateActiveProfile();
+          soundProfiles.controlChanged();
           trackSuccess();
           trackEvent("mode_select", { mode: mode });
         })
@@ -953,7 +955,6 @@
   // Another tab changed the storage: read the memory copies again
   window.addEventListener("storage", function () {
     loadTipCounters();
-    profilesText = localStorage.getItem(PROFILES_KEY);
   });
 
   function trackSuccess() {
@@ -996,226 +997,7 @@
     });
   }
 
-  // ---------- Custom Profiles ----------
-
-  var PROFILES_KEY = "stealthtech-profiles";
-  var ACTIVE_PROFILE_KEY = "stealthtech-active-profile";
-  var activeProfileName = null;
-  var applyingProfile = false;
-  var defaultProfile = null;
-  var _defaultInitialized = false;
-  var _transitionTimer = null;
-  var _profileGeneration = 0;
-
-  function saveActiveProfileName(name) {
-    activeProfileName = name;
-    if (name) localStorage.setItem(ACTIVE_PROFILE_KEY, name);
-    else localStorage.removeItem(ACTIVE_PROFILE_KEY);
-  }
-
-  var _autoSaveToastTimer = null;
-
-  function autoUpdateActiveProfile() {
-    if (applyingProfile) return;
-    if (!activeProfileName) {
-      _defaultInitialized = true;
-      defaultProfile = buildProfileFromSliders();
-      return;
-    }
-    var profiles = loadProfiles();
-    for (var i = 0; i < profiles.length; i++) {
-      if (profiles[i].name === activeProfileName) {
-        var eq = buildProfileFromSliders();
-        eq.name = activeProfileName;
-        profiles[i] = eq;
-        saveProfilesToStorage(profiles);
-        clearTimeout(_autoSaveToastTimer);
-        _autoSaveToastTimer = setTimeout(function () {
-          showToast("Sound Profile '" + activeProfileName + "' saved");
-        }, 600);
-        break;
-      }
-    }
-  }
-
-  // Memory copy of the stored profiles text. Each caller gets its own list.
-  var profilesText = localStorage.getItem(PROFILES_KEY);
-
-  function loadProfiles() {
-    try {
-      return JSON.parse(profilesText) || [];
-    } catch (e) {
-      return [];
-    }
-  }
-
-  function saveProfilesToStorage(profiles) {
-    var text = JSON.stringify(profiles);
-    if (text === profilesText) return;
-    localStorage.setItem(PROFILES_KEY, text);
-    profilesText = text;
-  }
-
-  var _popoverOutsideClick = null;
-
-  function closeProfilePopover() {
-    var existing = $(".profile-popover");
-    if (existing) existing.remove();
-    if (_popoverOutsideClick) {
-      document.removeEventListener("click", _popoverOutsideClick);
-      _popoverOutsideClick = null;
-    }
-  }
-
-  function showProfilePopover(menuBtn, profileName) {
-    closeProfilePopover();
-    var pop = document.createElement("div");
-    pop.className = "profile-popover";
-
-    var editBtn = document.createElement("button");
-    editBtn.className = "profile-popover-action";
-    editBtn.textContent = "Edit Name";
-    editBtn.addEventListener("click", function () {
-      closeProfilePopover();
-      renameProfile(profileName);
-    });
-
-    var delBtn = document.createElement("button");
-    delBtn.className = "profile-popover-action danger";
-    delBtn.textContent = "Delete";
-    delBtn.addEventListener("click", function () {
-      closeProfilePopover();
-      deleteProfile(profileName);
-    });
-
-    pop.appendChild(editBtn);
-    pop.appendChild(delBtn);
-    document.body.appendChild(pop);
-
-    // Position relative to the menu button
-    var rect = menuBtn.getBoundingClientRect();
-    pop.style.top = rect.bottom + 4 + "px";
-    pop.style.left = rect.right - pop.offsetWidth + "px";
-
-    function onOutsideClick(e) {
-      if (!pop.contains(e.target) && e.target !== menuBtn) {
-        closeProfilePopover();
-      }
-    }
-    _popoverOutsideClick = onOutsideClick;
-    setTimeout(function () {
-      document.addEventListener("click", onOutsideClick);
-    }, 0);
-  }
-
-  function renameProfile(oldName) {
-    var m = showModal(
-      "<h3>Rename Profile</h3>" +
-        '<input type="text" class="profile-name-input" id="rename-profile-input" ' +
-        'value="' +
-        escapeHtml(oldName) +
-        '" maxlength="20" aria-label="Profile name">' +
-        '<div class="confirm-actions" style="margin-top:16px">' +
-        '<button class="btn btn-secondary btn-sm confirm-no">Cancel</button>' +
-        '<button class="btn btn-primary btn-sm confirm-yes">Save</button>' +
-        "</div>",
-    );
-    if (!m) return;
-    var input = m.overlay.querySelector("#rename-profile-input");
-    input.focus();
-    input.select();
-    m.overlay.querySelector(".confirm-no").addEventListener("click", m.close);
-    m.overlay.querySelector(".confirm-yes").addEventListener("click", function () {
-      var newName = input.value.trim();
-      if (!newName) {
-        showError("Enter a profile name");
-        return;
-      }
-      if (newName === oldName) {
-        m.close();
-        return;
-      }
-      var profiles = loadProfiles();
-      var newNameLower = newName.toLowerCase();
-      for (var i = 0; i < profiles.length; i++) {
-        if (profiles[i].name.toLowerCase() === newNameLower && profiles[i].name !== oldName) {
-          showError('A profile named "' + profiles[i].name + '" already exists');
-          return;
-        }
-      }
-      for (var i = 0; i < profiles.length; i++) {
-        if (profiles[i].name === oldName) {
-          profiles[i].name = newName;
-          break;
-        }
-      }
-      saveProfilesToStorage(profiles);
-      if (activeProfileName === oldName) saveActiveProfileName(newName);
-      renderProfiles();
-      m.close();
-    });
-  }
-
-  function renderProfiles() {
-    if (!profileButtonsContainer) return;
-    var profiles = loadProfiles();
-    profileButtonsContainer.innerHTML = "";
-    profileButtons = [];
-
-    profileButtonsContainer.style.display = profiles.length ? "" : "none";
-    if (profileEmpty) {
-      profileEmpty.style.display = profiles.length ? "none" : "";
-    }
-
-    profiles.forEach(function (p) {
-      var wrap = document.createElement("div");
-      wrap.className = "profile-btn-wrap";
-
-      var btn = document.createElement("button");
-      btn.className = "btn btn-option";
-      btn.textContent = p.name;
-      btn.disabled = !controlsEnabled();
-      btn.addEventListener("click", function () {
-        // Before a transition, which refuses the values of a report. The
-        // default profile has the values of each report before the click.
-        showQueuedValues();
-        if (activeProfileName === p.name) {
-          saveActiveProfileName(null);
-          if (defaultProfile && devicePoweredOn) {
-            _defaultInitialized = true;
-            applyingProfile = true;
-            renderProfiles();
-            sendProfileCommands(defaultProfile, null, function (e) {
-              showError("Failed to restore defaults: " + e.message);
-            });
-          } else {
-            renderProfiles();
-          }
-          return;
-        }
-        applyProfile(p);
-        trackEvent("profile_apply", { name: p.name });
-      });
-
-      if (activeProfileName === p.name) {
-        btn.classList.add("active");
-      }
-
-      var menuBtn = document.createElement("button");
-      menuBtn.className = "profile-menu-btn";
-      menuBtn.textContent = "\u22ee";
-      menuBtn.title = "Profile options";
-      menuBtn.addEventListener("click", function (e) {
-        e.stopPropagation();
-        showProfilePopover(menuBtn, p.name);
-      });
-
-      wrap.appendChild(btn);
-      wrap.appendChild(menuBtn);
-      profileButtonsContainer.appendChild(wrap);
-      profileButtons.push(btn);
-    });
-  }
+  // ---------- Sound profile values ----------
 
   function buildProfileFromSliders() {
     // A profile has the values of each report that came before it
@@ -1234,118 +1016,29 @@
     };
   }
 
-  // Single cleanup point for all profile transition exit paths.
-  function _endTransition() {
-    applyingProfile = false;
-    clearTimeout(_transitionTimer);
-  }
-
-  function sendProfileCommands(profile, onSuccess, onError) {
-    var gen = ++_profileGeneration;
-    var t = getActiveTransport();
-    if (!t || !t.send) {
-      _endTransition();
-      if (onError) onError(new Error("No transport available"));
-      return;
-    }
-
+  // Shows the values of a profile on the controls
+  function showProfileValues(profile) {
     var mode = profile.soundMode || "manual";
 
-    function stale() { return gen !== _profileGeneration; }
+    if (profile.volume != null) setSlider("volume", profile.volume);
+    setSlider("bass", profile.bass);
+    setSlider("treble", profile.treble);
+    setSlider("balance", profile.balance);
+    setSlider("center-volume", profile.centerVolume);
+    setSlider("rear-volume", profile.rearVolume);
 
-    // The commands of the profile, in the order of the writes
-    var actions = [];
-    if (profile.input) actions.push(["input", profile.input]);
-    actions.push(["mode", mode]);
-    if (profile.volume != null) actions.push(["volume", profile.volume]);
-    actions.push(
-      ["bass", profile.bass],
-      ["treble", profile.treble],
-      ["balance", profile.balance],
-      ["center-volume", profile.centerVolume],
-      ["rear-volume", profile.rearVolume],
-    );
-
-    // One step for the full list when the transport can send a list. If
-    // not, one step for each command. A newer profile stops the later steps.
-    var steps = t.sendAll
-      ? [function () { return t.sendAll(actions); }]
-      : actions.map(function (a) {
-          return function () { return t.send(a[0], a[1]); };
-        });
-
-    steps
-      .reduce(function (chain, step) {
-        return chain.then(function () {
-          if (!stale()) return step();
-        });
-      }, Promise.resolve())
-      .then(function () {
-        if (stale()) return;
-
-        if (profile.volume != null) setSlider("volume", profile.volume);
-        setSlider("bass", profile.bass);
-        setSlider("treble", profile.treble);
-        setSlider("balance", profile.balance);
-        setSlider("center-volume", profile.centerVolume);
-        setSlider("rear-volume", profile.rearVolume);
-
-        modeButtons.forEach(function (b) {
-          b.classList.toggle("active", b.dataset.mode === mode);
-        });
-
-        if (profile.input) {
-          inputButtons.forEach(function (b) {
-            b.classList.toggle("active", b.dataset.input === profile.input);
-          });
-        }
-
-        // All BLE writes are complete, but the device will still send
-        // back notification confirmations for ~500-800ms.  Keep
-        // applyingProfile true so updateUI ignores those stale values,
-        // then clear after a settling window.
-        clearTimeout(_transitionTimer);
-        _transitionTimer = setTimeout(_endTransition, 800);
-
-        if (onSuccess) onSuccess();
-      })
-      .catch(function (e) {
-        if (stale()) return;
-        _endTransition();
-        if (onError) onError(e);
-      });
-  }
-
-  function applyProfile(profile) {
-    if (!devicePoweredOn) return;
-    var t = getActiveTransport();
-    if (!t || !t.send) return;
-
-    _defaultInitialized = true;
-    applyingProfile = true;
-    saveActiveProfileName(profile.name);
-    renderProfiles();
-
-    sendProfileCommands(profile, function () {
-      trackSuccess();
-    }, function (e) {
-      saveActiveProfileName(null);
-      renderProfiles();
-      showError("Failed to apply profile: " + e.message);
+    modeButtons.forEach(function (b) {
+      b.classList.toggle("active", b.dataset.mode === mode);
     });
+
+    if (profile.input) {
+      inputButtons.forEach(function (b) {
+        b.classList.toggle("active", b.dataset.input === profile.input);
+      });
+    }
   }
 
-  function deleteProfile(name) {
-    showConfirm("Delete Profile", 'Delete "' + name + '"? This cannot be undone.', function () {
-      var profiles = loadProfiles().filter(function (p) {
-        return p.name !== name;
-      });
-      saveProfilesToStorage(profiles);
-      if (activeProfileName === name) saveActiveProfileName(null);
-      renderProfiles();
-      trackEvent("profile_delete", { name: name });
-    });
-  }
+  // ---------- Dialogs ----------
 
   function showModal(innerHtml) {
     if ($(".confirm-overlay")) return null;
@@ -1402,60 +1095,6 @@
       onConfirm();
     });
   }
-
-  if (newProfileBtn) {
-    newProfileBtn.addEventListener("click", function () {
-      var m = showModal(
-        "<h3>New Profile</h3>" +
-          '<input type="text" class="profile-name-input" id="new-profile-input" ' +
-          'placeholder="Profile name" maxlength="20" aria-label="Profile name">' +
-          '<div class="confirm-actions" style="margin-top:16px">' +
-          '<button class="btn btn-secondary btn-sm confirm-no">Cancel</button>' +
-          '<button class="btn btn-primary btn-sm confirm-yes">Save</button>' +
-          "</div>",
-      );
-      if (!m) return;
-      var input = m.overlay.querySelector("#new-profile-input");
-      input.focus();
-      m.overlay.querySelector(".confirm-no").addEventListener("click", m.close);
-      m.overlay.querySelector(".confirm-yes").addEventListener("click", function () {
-        var name = input.value.trim();
-        if (!name) {
-          showError("Enter a profile name");
-          return;
-        }
-        var profiles = loadProfiles();
-        var nameLower = name.toLowerCase();
-        for (var i = 0; i < profiles.length; i++) {
-          if (profiles[i].name.toLowerCase() === nameLower) {
-            showError('A profile named "' + profiles[i].name + '" already exists');
-            return;
-          }
-        }
-        var eq = buildProfileFromSliders();
-        eq.name = name;
-        profiles.push(eq);
-        saveProfilesToStorage(profiles);
-        saveActiveProfileName(name);
-        renderProfiles();
-        trackEvent("profile_create", { name: name });
-        m.close();
-      });
-    });
-  }
-
-  // Restore active profile from localStorage
-  var savedActive = localStorage.getItem(ACTIVE_PROFILE_KEY);
-  if (savedActive) {
-    var profiles = loadProfiles();
-    if (profiles.some(function (p) { return p.name === savedActive; })) {
-      activeProfileName = savedActive;
-    } else {
-      localStorage.removeItem(ACTIVE_PROFILE_KEY);
-    }
-  }
-
-  renderProfiles();
 
   // ---------- Saved device row helper ----------
 
@@ -1519,8 +1158,18 @@
     },
     setTheme: setTheme,
     showStaleLog: showStaleLog,
-    profileCount: function () {
-      return loadProfiles().length;
+    showToast: showToast,
+    showConfirm: showConfirm,
+    trackSuccess: trackSuccess,
+    controlsEnabled: controlsEnabled,
+    poweredOn: function () {
+      return devicePoweredOn === true;
+    },
+    showQueuedValues: showQueuedValues,
+    buildProfileFromSliders: buildProfileFromSliders,
+    showProfileValues: showProfileValues,
+    registerProfiles: function (owner) {
+      soundProfiles = owner;
     },
     resetTip: function () {
       localStorage.removeItem(TIP_ACTIONS_KEY);
@@ -1540,12 +1189,6 @@
       });
       if (srvConnectionControls) srvConnectionControls.classList.remove("slim");
       if (btConnectionControls) btConnectionControls.classList.remove("slim");
-    },
-    clearProfiles: function () {
-      localStorage.removeItem(PROFILES_KEY);
-      profilesText = null;
-      saveActiveProfileName(null);
-      renderProfiles();
     },
     resetAll: function () {
       StealthTech.resetLayout();
