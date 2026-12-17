@@ -51,6 +51,24 @@ pub struct ConnectionConfig {
     pub keepalive_interval: Duration,
 }
 
+impl ConnectionConfig {
+    /// The wait before reconnection attempt `attempt`, counted from 1.
+    ///
+    /// The first attempt has no wait. Each later attempt doubles the wait,
+    /// from `reconnect_base_delay` up to `reconnect_max_delay`.
+    pub fn reconnect_delay(&self, attempt: u32) -> Duration {
+        // Attempt 2 is the first with a wait, so it has the base delay.
+        let Some(doublings) = attempt.checked_sub(2) else {
+            return Duration::ZERO;
+        };
+        std::cmp::min(
+            self.reconnect_base_delay
+                .saturating_mul(2u32.saturating_pow(doublings)),
+            self.reconnect_max_delay,
+        )
+    }
+}
+
 impl Default for ConnectionConfig {
     fn default() -> Self {
         Self {
@@ -214,10 +232,7 @@ impl Connection {
             self.state_tx
                 .send_replace(ConnectionState::Reconnecting { attempt });
 
-            let delay = std::cmp::min(
-                self.config.reconnect_base_delay * 2u32.saturating_pow(attempt - 1),
-                self.config.reconnect_max_delay,
-            );
+            let delay = self.config.reconnect_delay(attempt);
 
             warn!(
                 attempt,
@@ -261,5 +276,30 @@ impl Connection {
             "Failed to reconnect after {} attempts",
             self.config.max_reconnect_attempts
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_reconnect_attempt_has_no_wait_and_later_waits_double_to_the_limit() {
+        let config = ConnectionConfig::default();
+        let waits: Vec<Duration> = (1..=9).map(|n| config.reconnect_delay(n)).collect();
+        assert_eq!(
+            waits,
+            [
+                Duration::ZERO,
+                Duration::from_millis(500),
+                Duration::from_secs(1),
+                Duration::from_secs(2),
+                Duration::from_secs(4),
+                Duration::from_secs(8),
+                Duration::from_secs(16),
+                Duration::from_secs(30),
+                Duration::from_secs(30),
+            ]
+        );
     }
 }
