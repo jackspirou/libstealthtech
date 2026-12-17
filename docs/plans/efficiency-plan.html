@@ -1102,14 +1102,14 @@
 
   <section id="current-resume-state">
     <h2>Current resume state</h2>
-    <p>Updated: 2026-12-17T05:52Z.</p>
+    <p>Updated: 2026-12-17T06:05Z.</p>
     <table>
       <thead><tr><th>Field</th><th>Current state</th></tr></thead>
       <tbody>
-        <tr><td>Next action</td><td>Start <a href="#task-EF1.1">EF1.1</a>: set <code>rust-version</code> and the README badge to the tested toolchain.</td></tr>
-        <tr><td>In progress</td><td>None.</td></tr>
-        <tr><td>Worktree</td><td><code>.worktrees/efficiency</code>, branch <code>efficiency-fixes</code>, HEAD fc74122, clean except this plan.</td></tr>
-        <tr><td>Verification</td><td>Baseline on fc74122 with rustc 1.100.1: <code>make ci</code> exit 0, 88 tests passed. See <a href="proof/efficiency/ef0.1.txt">ef0.1.txt</a>.</td></tr>
+        <tr><td>Next action</td><td>Do <a href="#task-EF1.3">EF1.3</a>: run <code>cargo update</code>, remove the two unused dependencies that cargo reports, run <code>make ci</code>.</td></tr>
+        <tr><td>In progress</td><td>EF1.3.</td></tr>
+        <tr><td>Worktree</td><td><code>.worktrees/efficiency</code>, branch <code>efficiency-fixes</code>, work HEAD 09acb0d, clean.</td></tr>
+        <tr><td>Verification</td><td>On 09acb0d with rustc 1.100.1: <code>make ci</code> exit 0, 88 tests passed. <code>make wasm-embed</code> exit 0.</td></tr>
         <tr><td>Running processes</td><td>None.</td></tr>
         <tr><td>Required reads</td><td>The task block of the next task. <a href="#invariants">Invariants</a>.</td></tr>
         <tr><td>Unresolved</td><td>None that blocks. The user decides on a push or a pull request after the council.</td></tr>
@@ -1250,9 +1250,9 @@
       </thead>
       <tbody>
         <tr id="EF0.1" data-status="done"><td>EF0.1</td><td>Baseline: pin the commit, record checks and sizes.</td><td><code>done</code></td><td>2026-12-16. fc74122, rustc 1.100.1. <code>make ci</code> exit 0, 88 passed (57 protocol, 29 wasm, 2 doc). Binary 5,103,824 B. WASM 176,899 B raw, 73,978 B gzip. Export 435,308 B raw. <a href="proof/efficiency/ef0.1.txt">ef0.1.txt</a>.</td></tr>
-        <tr id="EF1.1" data-status="todo"><td>EF1.1</td><td>Rust update: toolchain 1.100.1, <code>rust-version</code>, README badge.</td><td><code>todo</code></td><td></td></tr>
-        <tr id="EF1.2" data-status="todo"><td>EF1.2</td><td>Rust update: edition 2024 and resolver 3.</td><td><code>todo</code></td><td></td></tr>
-        <tr id="EF1.3" data-status="todo"><td>EF1.3</td><td>Rust update: compatible dependency updates.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF1.1" data-status="done"><td>EF1.1</td><td>Rust update: toolchain 1.100.1, <code>rust-version</code>, README badge.</td><td><code>done</code></td><td>2026-12-16. 9ee7a94. <code>rust-version</code> and clippy <code>msrv</code> 1.100, README badge 1.100+. <code>make ci</code> exit 0, 88 passed.</td></tr>
+        <tr id="EF1.2" data-status="done"><td>EF1.2</td><td>Rust update: edition 2024 and resolver 3.</td><td><code>done</code></td><td>2026-12-16. 09acb0d. <code>cargo fix --edition</code> changed no file. Its drop-order notes name futures, errors, and byte buffers. The one lock case is the scanner guard in <code>scan_devices</code>, where only the order at function end changes. Two <code>collapsible_if</code> findings fixed with let chains. Style edition 2024 changed import order and two assert layouts. <code>make ci</code> exit 0, 88 passed. <code>make wasm-embed</code> exit 0, WASM 176,899 B.</td></tr>
+        <tr id="EF1.3" data-status="in_progress"><td>EF1.3</td><td>Rust update: compatible dependency updates.</td><td><code>in_progress</code></td><td></td></tr>
         <tr id="EF1.4" data-status="todo"><td>EF1.4</td><td>Rust update: btleplug 0.11 to 0.13.</td><td><code>todo</code></td><td></td></tr>
         <tr id="EF1.5" data-status="todo"><td>EF1.5</td><td>Rust update: uniffi 0.29 to 0.33.</td><td><code>todo</code></td><td></td></tr>
         <tr id="EF1.6" data-status="todo"><td>EF1.6</td><td>Rust update: tower-http (update or removal with EF8.3).</td><td><code>todo</code></td><td></td></tr>
@@ -1783,6 +1783,8 @@ reply gives the user each result with the UNVERIFIED items.</code></pre>
       <tbody>
         <tr><td>2026-12-16</td><td>meta</td><td>authored</td><td>Plan authored from the audit report. Worktree created at fc74122.</td></tr>
         <tr><td>2026-12-16</td><td>EF0.1</td><td>baseline</td><td>rustup stable 1.96.1 to 1.100.1. <code>make ci</code> exit 0, 88 passed. Sizes in ef0.1.txt.</td></tr>
+        <tr><td>2026-12-16</td><td>EF1.1</td><td>done</td><td>9ee7a94. <code>make ci</code> exit 0, 88 passed.</td></tr>
+        <tr><td>2026-12-16</td><td>EF1.2</td><td>done</td><td>09acb0d. <code>make ci</code> exit 0, 88 passed. <code>make wasm-embed</code> exit 0.</td></tr>
       </tbody>
     </table>
   </section>
