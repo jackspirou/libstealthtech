@@ -731,10 +731,11 @@
     slider._dragging = false;
 
     // Track drag state so updateUI won't overwrite mid-drag
-    slider.el.addEventListener("pointerdown", function () {
+    slider.el.addEventListener("pointerdown", function (event) {
       // Before `_dragging`, which refuses the value of a report
       showQueuedValues();
       slider._dragging = true;
+      slider._pointer = event.pointerId;
       slider._committed = parseInt(slider.el.value, 10);
     });
 
@@ -780,6 +781,20 @@
         });
     });
   });
+
+  // The `change` handler ends a drag. No `change` event follows a release
+  // with the value of the press, or a press that the browser cancels, so
+  // those end here. The release can be outside the slider.
+  function endSliderPress(event) {
+    Object.keys(sliders).forEach(function (key) {
+      var slider = sliders[key];
+      if (!slider._dragging || slider._pointer !== event.pointerId) return;
+      if (event.type === "pointerup" && parseInt(slider.el.value, 10) !== slider._committed) return;
+      slider._dragging = false;
+    });
+  }
+  window.addEventListener("pointerup", endSliderPress, true);
+  window.addEventListener("pointercancel", endSliderPress, true);
 
   // ---------- Toggle handlers ----------
 
