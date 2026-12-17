@@ -234,19 +234,38 @@ async function requestInitialState() {
 
 let writeQueue = Promise.resolve();
 
+// The least time between two writes of the same setting. A measured center
+// channel did not confirm each write of one setting with 50 ms or less
+// between the writes, and it confirmed each write with 100 ms or more. After
+// a write with no confirmation, the page can show the older value, while the
+// unit has the newer value. `WRITE_GAP` in `rust/core/src/device/mod.rs` is
+// the same gap, and its comment has the measured numbers.
+const WRITE_GAP_MS = 150;
+
+// The time of the last write of each setting, by action name.
+const lastWrite = new Map();
+
 // Write one command. `encode` gives the command from the WASM module, which
-// owns the action names, the target characteristic, and the bytes.
-function write(encode) {
+// owns the action names, the target characteristic, and the bytes. `setting`
+// is the action name of a command that sets a value. A request has none, and
+// it has no gap.
+function write(encode, setting) {
     const result = writeQueue.then(async () => {
         await wasmReady;
         const command = encode();
         const uuid = command.characteristic;
         const data = command.data;
         command.free();
+        const last = lastWrite.get(setting);
+        if (last !== undefined) {
+            const wait = last + WRITE_GAP_MS - performance.now();
+            if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+        }
         if (!charCache[uuid]) {
             charCache[uuid] = await bleService.getCharacteristic(uuid);
         }
         await charCache[uuid].writeValueWithoutResponse(data);
+        if (setting !== undefined) lastWrite.set(setting, performance.now());
     });
     // Keep the queue going even if one command fails
     writeQueue = result.catch(() => {});
@@ -254,7 +273,7 @@ function write(encode) {
 }
 
 function send(action, value) {
-    return write(() => lib.encode_command(action, value));
+    return write(() => lib.encode_command(action, value), action);
 }
 
 // ---------- Card state helpers ----------
