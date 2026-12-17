@@ -456,7 +456,7 @@ async fn connect_device(
         Ok(None) => {
             return (
                 StatusCode::NOT_FOUND,
-                Json(serde_json::json!({ "error": "Device not found in scan results. Please scan again." })),
+                Json(serde_json::json!({ "error": "Device not found. Make sure that it is on and in range, then try again." })),
             )
                 .into_response();
         }
