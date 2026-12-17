@@ -14,7 +14,6 @@ use futures::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
-use libstealthtech_core::DeviceState;
 use libstealthtech_core::ble::scanner::DiscoveredDevice;
 use libstealthtech_core::device::StealthTechDevice;
 use libstealthtech_core::protocol::characteristics::{
@@ -23,6 +22,7 @@ use libstealthtech_core::protocol::characteristics::{
 use libstealthtech_core::protocol::commands::{
     ActionValue, Command, ConfigShape, Input, Response, SoundMode,
 };
+use libstealthtech_core::{ConnectionConfig, DeviceState};
 use uuid::Uuid;
 
 use super::state::{AppState, DeviceView, SessionGuard};
@@ -198,9 +198,18 @@ struct SessionEndMessage<'a> {
 /// after a different page ends the session. `reason` is the text for the log
 /// of the page.
 async fn end_session(state: &AppState, session: &mut SessionGuard<'_>, reason: &str) {
-    if !session.end().await {
+    let Some(address) = session.end().await else {
         return;
-    }
+    };
+    // A scan during the session kept a handle of its device. On macOS, that
+    // handle cannot connect after the link goes down. Without the handle,
+    // the next connect searches for the device.
+    state
+        .scanned_devices
+        .lock()
+        .await
+        .retain(|device| !device.address.eq_ignore_ascii_case(&address));
+
     let message = SessionEndMessage {
         kind: "disconnected",
         decoded: reason,
@@ -215,6 +224,42 @@ async fn end_session(state: &AppState, session: &mut SessionGuard<'_>, reason: &
 
 /// The log text of the page for a session that a request ended.
 const DISCONNECTED: &str = "Disconnected from device";
+
+/// The log text of the page for a session that ended with its BLE link.
+const LINK_LOST: &str = "Connection to the device lost";
+
+/// The time between two checks of the BLE link of the session.
+const LINK_CHECK_INTERVAL: Duration = Duration::from_secs(2);
+
+/// End the session when the BLE link of its device goes down.
+///
+/// The device can go out of range or lose its power. Without this check, the
+/// server and each page continue to show a connected device, and each command
+/// fails. The page then shows its Reconnect row, and a connect makes a new
+/// session with new subscriptions.
+///
+/// The task runs for the life of the server. No session owns it, so the end
+/// of a session does not stop it.
+pub(super) async fn watch_link(state: AppState) {
+    let mut checks = tokio::time::interval(LINK_CHECK_INTERVAL);
+    checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        checks.tick().await;
+        // With no session, do not wait for a connect sequence.
+        if state.view().is_none() {
+            continue;
+        }
+        let mut session = state.session().await;
+        let link_is_down = match session.device() {
+            Some(device) => !device.is_connected().await,
+            None => false,
+        };
+        if link_is_down {
+            tracing::warn!("The BLE link of the session is down");
+            end_session(&state, &mut session, LINK_LOST).await;
+        }
+    }
+}
 
 /// Apply one BLE notification to the device state, and build its message
 /// for the WebSocket clients.
@@ -527,7 +572,14 @@ async fn connect(state: AppState, address: String) -> axum::response::Response {
         }
     };
 
-    let mut device = match StealthTechDevice::connect(discovered).await {
+    // The link check ends a session with no link, and a connect makes the new
+    // session. An attempt to connect again during a command would hold the
+    // session for minutes, and it cannot work on macOS.
+    let config = ConnectionConfig {
+        max_reconnect_attempts: 0,
+        ..ConnectionConfig::default()
+    };
+    let mut device = match StealthTechDevice::connect_with_config(discovered, config).await {
         Ok(d) => d,
         Err(e) => {
             let msg = format!("{}", e);

@@ -308,7 +308,7 @@ impl StealthTechDevice {
     /// `wanted` accepts.
     ///
     /// A subscription that fails is a warning, and the others continue.
-    async fn subscribe(&self, wanted: impl Fn(&Characteristic) -> bool) {
+    async fn subscribe(&mut self, wanted: impl Fn(&Characteristic) -> bool) {
         let chars = self.connection.characteristics();
         let notifiable: Vec<_> = chars
             .iter()

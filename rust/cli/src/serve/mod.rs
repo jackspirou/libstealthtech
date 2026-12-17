@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 /// This is the entry point for the `stealthtech serve` subcommand.
 pub async fn run(port: u16) -> anyhow::Result<()> {
     let state = state::AppState::new().await?;
+    tokio::spawn(api::watch_link(state.clone()));
 
     let app = Router::new()
         .nest("/api", api::routes())

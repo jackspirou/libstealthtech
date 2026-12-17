@@ -128,15 +128,12 @@ impl SessionGuard<'_> {
     /// End the session, if there is one: stop the notification task, then
     /// disconnect the device.
     ///
-    /// The result tells whether there was a session.
-    pub async fn end(&mut self) -> bool {
-        let Some(Session {
+    /// The result is the address of the device of that session.
+    pub async fn end(&mut self) -> Option<String> {
+        let Session {
             mut device,
             forwarder,
-        }) = self.session.take()
-        else {
-            return false;
-        };
+        } = self.session.take()?;
         self.set_view(None);
         if let Some(forwarder) = forwarder {
             forwarder.abort();
@@ -147,7 +144,7 @@ impl SessionGuard<'_> {
         if let Err(e) = device.disconnect().await {
             tracing::warn!(error = %e, "Error during disconnect");
         }
-        true
+        Some(device.address().to_string())
     }
 
     fn set_view(&self, view: Option<DeviceView>) {

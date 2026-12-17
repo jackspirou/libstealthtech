@@ -113,7 +113,7 @@ pub async fn run(command: SniffCommands, scan_timeout: u64) -> anyhow::Result<()
         }
 
         SniffCommands::Monitor { address, log } => {
-            let (conn, _name, _addr) = connect_to_device(scan_timeout, address).await?;
+            let (mut conn, _name, _addr) = connect_to_device(scan_timeout, address).await?;
 
             let chars = conn.characteristics();
             let notifiable: Vec<_> = chars
