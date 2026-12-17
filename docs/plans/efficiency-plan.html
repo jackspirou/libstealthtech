@@ -1102,12 +1102,12 @@
 
   <section id="current-resume-state">
     <h2>Current resume state</h2>
-    <p>Updated: 2026-12-17T10:35Z.</p>
+    <p>Updated: 2026-12-17T14:39Z.</p>
     <table>
       <thead><tr><th>Field</th><th>Current state</th></tr></thead>
       <tbody>
-        <tr><td>Next action</td><td>Give the user the final report. Then wait for the decision of the user on a push or a pull request, and on the worker update trade-off (<code>ef9.3.txt</code>, round 2, Sol 1). EF9.4 starts after the final pull request merges.</td></tr>
-        <tr><td>In progress</td><td>None. Each row except EF9.4 is terminal.</td></tr>
+        <tr><td>Next action</td><td>EF10.1: run the <code>autoreview</code> pre-PR gate on HEAD, then push and open pull request 1.</td></tr>
+        <tr><td>In progress</td><td>EF10.1.</td></tr>
         <tr><td>Worktree</td><td><code>.worktrees/efficiency</code>, branch <code>efficiency-fixes</code>, work HEAD 9096277, clean.</td></tr>
         <tr><td>Verification</td><td><code>make wasm-embed</code>, <code>make ci</code> (104 passed, 0 failed), and <code>make release</code>: exit 0 at 9096277. <code>actionlint</code>: exit 0 at 8cee791 (no workflow file changed after it). Browser probes on the server page and on the exported site, with a device object made by the probe. No hardware connection: each path with a connected device is UNVERIFIED. No GitHub workflow run: UNVERIFIED.</td></tr>
         <tr><td>Running processes</td><td>None.</td></tr>
@@ -1125,6 +1125,9 @@
       with the reason, declined with the reason, or <code>UNVERIFIED</code>
       with the necessary check. The CLI, the server, and the website keep
       their public behavior, except where a ledger row records the change.
+      Then the work is on <code>master</code> and on the live site, and each
+      open finding of the reviews is fixed, or is closed with its reason,
+      or waits for a named decision of the user.
     </blockquote>
   </section>
 
@@ -1190,10 +1193,12 @@
       of 2026-12-16, the four defects that the report lists, and the Rust
       update (toolchain, edition, resolver, MSRV, dependencies, Actions
       versions). Then one <code>autoreview</code> gate and one council
-      review.</p>
-    <p><strong>Does not own:</strong> a push, a pull request, a tag, or a
-      release. The user owns each of these. Hardware tests on a StealthTech
-      system belong to the user.</p>
+      review. From 2026-12-17, by the request of the user: the delivery of
+      this work (push, pull request 1, merge, Pages deploy), then each open
+      finding of the reviews in pull request 2, then the cleanup.</p>
+    <p><strong>Does not own:</strong> a tag or a release. The user owns
+      each of these. Hardware tests on a StealthTech system belong to the
+      user, until the user agrees to a connection.</p>
     <p><strong>Non-goals:</strong> new features, a JavaScript test
       framework, a mock BLE adapter, a response-compression layer, a CSS or
       JavaScript minifier, a change of the server bind address.</p>
@@ -1206,8 +1211,10 @@
         existing encode and decode tests stay as they are.</li>
       <li><code>sniff</code> and <code>monitor_notifications</code> keep
         all notifiable characteristics.</li>
-      <li>No push, pull request, tag, or other external write occurs
-        without the authorization of the user.</li>
+      <li>The user authorized the push, the two pull requests, their
+        merges, and the Pages deploy on 2026-12-17. No tag, release, or
+        other external write occurs without the authorization of the
+        user.</li>
       <li>No control command goes to a real device without the agreement of
         the user. A read-only scan is permitted.</li>
       <li>No test is weakened, skipped, or deleted to pass a check.</li>
@@ -1237,6 +1244,17 @@
         (19,586 B). The audit hypothesis that CI skips
         <code>wasm-opt</code> is not correct. The WASM size comes from the
         code and the toolchain.</li>
+      <li><strong>D6.</strong> Pull request 1 merges with a merge commit.
+        Only a merge commit keeps the commit IDs that the ledger and the
+        pull request text give.</li>
+      <li><strong>D7.</strong> The first deploy keeps <code>skipWaiting</code>
+        in the service worker. The user got the trade-off with this
+        recommendation and then asked for the deploy. A change needs a new
+        decision of the user (EF11.10).</li>
+      <li><strong>D8.</strong> A rejection with a measurement stays closed
+        in phase 2: the scan service filter (EF2.6), compression and
+        minification, and wasm-pack 0.15.2. These are decisions, not open
+        findings.</li>
     </ul>
   </section>
 
@@ -1292,7 +1310,19 @@
         <tr id="EF9.1" data-status="done"><td>EF9.1</td><td>Final checks and measurements.</td><td><code>done</code></td><td>Tested commit <code>3691950</code>. <code>make wasm-embed</code>, <code>make ci</code> (103 tests; 88 at the baseline), <code>actionlint</code>, and <code>make release</code>: exit 0. Release binary 5,103,824 B to 4,583,312 B (-10.2%). App page (6 files) 334,224 B to 201,713 B raw and 108,532 B to 52,788 B gzip (-51.4%). WASM 176,899 B to 41,738 B. Browser probe on the exported site and on the server page with the new package and a device object made by the probe: the connect writes, 4 decoded notifications (2 at a byte offset), and 2 control writes have the bytes of the protocol tests; 0 page errors. Paths that need a connected device, the GitHub workflows, Linux and Windows builds: UNVERIFIED. Proof: <code>proof/efficiency/ef9.1.txt</code>.</td></tr>
         <tr id="EF9.2" data-status="done"><td>EF9.2</td><td>Review gate: <code>autoreview</code>.</td><td><code>done</code></td><td><code>autoreview --gate pre-pr --mode auto --base master</code> on <code>eb88341</code> (bundle base <code>fc74122</code>). Reviewer: Codex <code>gpt-6.3-astra</code>, thinking high, 2 passes, 609,546 prompt bytes. Verdict: clean exit <code>0</code>, 0 findings at the default priority P0, overall &quot;patch is correct&quot; (0.95 and 0.96). No fix was necessary. The reviewer names two limits of its evidence: no connected device and no workflow run.</td></tr>
         <tr id="EF9.3" data-status="done"><td>EF9.3</td><td>Council review.</td><td><code>done</code></td><td>Rounds: 2. Round 1 at <code>bd4fd58</code>: GPT-6.1 Sol 8/10, Claude Opus 5.5 8/10, Gemini Neon 8.5/10. Round 2 at <code>b8188df</code>: GPT-6.1 Sol 8/10, Claude Opus 5.5 8/10, Gemini Neon 9/10. Fixes for the confirmed findings at <code>4d4d3e3</code> (round 1, 5 work commits) and <code>8cee791</code> (round 2, 3 work commits). One more defect of the same class, found by inspection after round 2, fixed at <code>9096277</code> (a profile click showed no queued report first). At <code>9096277</code>: <code>make wasm-embed</code>, <code>make ci</code> (104 tests), and <code>make release</code>: exit 0. <code>actionlint</code>: exit 0 at <code>8cee791</code>; no workflow file changed after it. No round 3: no material defect with an action is open. No member reviewed the 4 work commits after <code>b8188df</code>; they have probe evidence. Open for the owner: the worker update trade-off (Sol disagrees with the decision). Findings, decisions, and probes: <code>proof/efficiency/ef9.3.txt</code>.</td></tr>
-        <tr id="EF9.4" data-status="todo"><td>EF9.4</td><td>Cleanup after the final pull request merges: delete this plan, its proof root, and its index entry.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF10.1" data-status="in_progress"><td>EF10.1</td><td>Delivery of pull request 1: <code>autoreview</code> gate on the final commit, push, pull request, green CI, merge, Pages deploy, check of the live site.</td><td><code>in_progress</code></td><td>Owner: the orchestrator, in <code>.worktrees/efficiency</code>.</td></tr>
+        <tr id="EF11.1" data-status="todo"><td>EF11.1</td><td>Page: split <code>shared.js</code> by concept, with no behavior change.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF11.2" data-status="todo"><td>EF11.2</td><td>Server: a dropped connect request leaves no link and no adapter scan.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF11.3" data-status="todo"><td>EF11.3</td><td>Core and server: a link loss gives <code>connected: false</code>, and a reconnect restores the notifications.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF11.4" data-status="todo"><td>EF11.4</td><td>Server: the WebSocket messages agree with the session during a connect and after a disconnect.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF11.5" data-status="todo"><td>EF11.5</td><td>Page: slider press with no move, the double "Connection failed:" text, the Bluetooth log with no transport check, the collapse write, the promises of the retire worker.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF11.6" data-status="todo"><td>EF11.6</td><td>Server page: the "Docs" link gives 404.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF11.7" data-status="todo"><td>EF11.7</td><td>Scan: the 5 s window, a cached device on Linux, <code>--address</code> before the name is known.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF11.8" data-status="todo"><td>EF11.8</td><td>Protocol: <code>Response::decode</code> does not check the characteristic.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF11.9" data-status="todo"><td>EF11.9</td><td>Small items: ownership reason of <code>style.css</code>, export help text on <code>file://</code>, the page with no <code>pkg/</code>, the cache of the release WASM job, the protocol tests that overlap, the uniffi bindings check.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF11.10" data-status="todo"><td>EF11.10</td><td>Decisions of the user: hardware check, worker update, a run of the release workflow.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF12.1" data-status="todo"><td>EF12.1</td><td>Final checks, <code>autoreview</code> gate, pull request 2, merge, check of the deploy.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF12.2" data-status="todo"><td>EF12.2</td><td>Cleanup after pull request 2 merges: delete this plan, its proof root, and its index entry.</td><td><code>todo</code></td><td></td></tr>
       </tbody>
     </table>
   </section>
@@ -1726,11 +1756,84 @@
         member, each score, and the round count.</li>
     </ul>
 
-    <h3 id="task-EF9.4">EF9.4 Cleanup</h3>
+    <h3 id="task-EF10.1">EF10.1 Delivery of pull request 1</h3>
     <ul>
-      <li><strong>Steps:</strong> confirm the merge of the final pull
-        request, then delete the plan, the proof root, and the index
-        entry.</li>
+      <li><strong>Steps:</strong> run the <code>autoreview</code> pre-PR gate on HEAD. Push the branch and open the pull request with the council table. After green CI, merge with a merge commit (D6). Wait for the deploy job of the CI run on <code>master</code>. Check the live site.</li>
+      <li><strong>Acceptance:</strong> the pull request is merged. The deploy job is green. On the live site, <code>sw.js</code> and each app file give status 200, and a second page load comes from the worker cache.</li>
+    </ul>
+
+    <h3 id="task-EF11.1">EF11.1 Split of shared.js</h3>
+    <ul>
+      <li><strong>Steps:</strong> move whole concepts of <code>shared.js</code> into files that each own one concept. Change no behavior.</li>
+      <li><strong>Acceptance:</strong> each page script has fewer than 1,500 lines. The browser probes give results equal to the results before the split. The build hash of the worker covers each new file.</li>
+    </ul>
+
+    <h3 id="task-EF11.2">EF11.2 Dropped connect request</h3>
+    <ul>
+      <li><strong>Steps:</strong> make the connect sequence of the server complete or clean up when the client drops the request (council: Opus 2, Neon risk 3).</li>
+      <li><strong>Acceptance:</strong> after a dropped <code>POST /api/connect</code>, the adapter does not scan, and the server state agrees with the link.</li>
+    </ul>
+
+    <h3 id="task-EF11.3">EF11.3 Link loss and reconnect</h3>
+    <ul>
+      <li><strong>Steps:</strong> report a link loss as <code>connected: false</code> (Opus 8). Restore the notification subscription after a reconnect (Neon 2, a Sol note). Examine the probable macOS defect in <code>Connection::reconnect()</code>.</li>
+      <li><strong>Acceptance:</strong> a suite test where a seam exists. Each path that needs a device is <code>UNVERIFIED</code> until a hardware check.</li>
+    </ul>
+
+    <h3 id="task-EF11.4">EF11.4 WebSocket messages and the session</h3>
+    <ul>
+      <li><strong>Steps:</strong> send no <code>connected: true</code> before the session exists (Neon 1.1). Tell each client when a session ends (Opus F1).</li>
+      <li><strong>Acceptance:</strong> a client gets <code>connected: true</code> only when a control request can succeed, and gets <code>connected: false</code> after a disconnect from a different client.</li>
+    </ul>
+
+    <h3 id="task-EF11.5">EF11.5 Small page defects</h3>
+    <ul>
+      <li><strong>Steps:</strong> a slider press with no move must not stop later reports. Show "Connection failed:" one time (Opus F2). Give the Bluetooth log a transport check (Opus 5). Make the collapse write correct after a failed write (Neon 1.2; the proposed line exchange is wrong). Return the navigation promises of the retire worker (Neon 10).</li>
+      <li><strong>Acceptance:</strong> a probe with a red result before and a green result after, for each item that a probe can show.</li>
+    </ul>
+
+    <h3 id="task-EF11.6">EF11.6 Docs link on the server page</h3>
+    <ul>
+      <li><strong>Steps:</strong> find why the link gives 404 on the server page (Opus 9). Correct the link or the route.</li>
+      <li><strong>Acceptance:</strong> the link opens the doc page from the server page and from the exported site.</li>
+    </ul>
+
+    <h3 id="task-EF11.7">EF11.7 Scan window</h3>
+    <ul>
+      <li><strong>Steps:</strong> examine each 5 s scan window (the device was absent in 3 of 5 runs of 5 s, and present in 16 of 16 runs of 20 s), the early exit with a cached device on Linux, and the <code>--address</code> early exit before the name is known.</li>
+      <li><strong>Acceptance:</strong> each scan that can stop at the first match has a window that finds the device. A change with no Linux check is <code>UNVERIFIED</code> on Linux.</li>
+    </ul>
+
+    <h3 id="task-EF11.8">EF11.8 Characteristic check in the decoder</h3>
+    <ul>
+      <li><strong>Steps:</strong> decide from <code>docs/protocol-mapping.md</code> and the callers if <code>Response::decode</code> must refuse data of a different characteristic.</li>
+      <li><strong>Acceptance:</strong> a suite test that fails before the change, or a recorded reason for no change.</li>
+    </ul>
+
+    <h3 id="task-EF11.9">EF11.9 Small items</h3>
+    <ul>
+      <li><strong>Steps:</strong> give <code>style.css</code> its ownership reason or split it (Opus F3). Check the export help text on <code>file://</code>. Check the page with no <code>pkg/</code> directory. Add the cache to the release WASM job if it has a gain (Neon 9). Examine the protocol tests that overlap. Generate the uniffi bindings one time.</li>
+      <li><strong>Acceptance:</strong> each item is fixed or has a recorded reason.</li>
+    </ul>
+
+    <h3 id="task-EF11.10">EF11.10 Decisions of the user</h3>
+    <ul>
+      <li><strong>Steps:</strong> ask the user: the agreement for a hardware check with control commands, the worker update trade-off (Sol 1; D7), and a run of the release workflow on a tag.</li>
+      <li><strong>Acceptance:</strong> each decision is recorded. An item with no answer stays open and the final report names it.</li>
+    </ul>
+
+    <h3 id="task-EF12.1">EF12.1 Delivery of pull request 2</h3>
+    <ul>
+      <li><strong>Steps:</strong> run all checks on the final commit and measure the sizes. Run the <code>autoreview</code> pre-PR gate. Open pull request 2. After green CI, merge. Check the deploy and the live site.</li>
+      <li><strong>Acceptance:</strong> <code>make ci</code>, <code>make wasm-embed</code>, and <code>actionlint</code> exit 0. The pull request is merged and the live site has the new build.</li>
+    </ul>
+
+    <h3 id="task-EF12.2">EF12.2 Cleanup</h3>
+    <ul>
+      <li><strong>Steps:</strong> confirm the merge of pull request 2,
+        then delete the plan, the proof root, and the index entry. Remove
+        the merged worktrees and branches, and the scratch files in
+        <code>/tmp</code>.</li>
       <li><strong>Acceptance:</strong> the repository holds no reference to
         this plan.</li>
       <li><strong>Verification:</strong> search the repository for
@@ -1745,8 +1848,8 @@ whole-plan goal, not a single-task goal. Read the compact plan fully, then
 the in-progress task contracts and relevant current proof. Required
 reference owners: ~/.agents/AGENTS.md (user rules), ~/.agents/model-routing.md
 (delegates and council panel), the testing, autoreview, and council skills.
-Work in /Users/jack/src/github.com/jackspirou/libstealthtech/.worktrees/efficiency
-on branch efficiency-fixes. Chat history is not progress state. Resume from
+Work in .worktrees/efficiency on branch efficiency-fixes until pull
+request 1 merges, then in .worktrees/followup on branch followup-fixes. Chat history is not progress state. Resume from
 Current resume state, the ledger, and verified git state.
 Use history only to answer a specific evidence question.
 Resume active tasks first. Start a task when its dependencies are complete.
@@ -1758,16 +1861,17 @@ Update the ledger, log, and resume state with results and source revisions.
 Follow the commit policy for both work and plan changes.
 Mark unnecessary tasks no-action with a reason. Record blockers and continue
 with eligible work. Stay within the authorized scope. Binding constraints:
-the nine invariants and the non-goals of this plan. Commit policy: local
-commits on efficiency-fixes, one per task or coherent group, each major
-dependency update alone, plan changes in separate commits with the subject
-prefix "plan:", no AI attribution, no push, no pull request, no tag. Stop
+the nine invariants, the decisions, and the non-goals of this plan. Commit policy: commits
+on the work branch, one per task or coherent group, plan changes in separate
+commits with the subject prefix "plan:", no AI attribution. The user
+authorized the push, the two pull requests, their merges, and the deploy.
+No tag and no release. Stop
 only at a valid stop state from the plans skill. Before you stop, update the
 ledger and the log, and replace Current resume state. The status line links
-to its exact next action. The goal is met when each ledger row except EF9.4
-is terminal, make ci and make wasm-embed and actionlint exit 0 on HEAD, the
-autoreview verdict and the council table are in the ledger, and the final
-reply gives the user each result with the UNVERIFIED items.</code></pre>
+to its exact next action. The goal is met when each ledger row except EF12.2
+is terminal, make ci and make wasm-embed and actionlint exit 0 on HEAD, pull
+requests 1 and 2 are merged and deployed, and the final reply gives the user
+each result with the UNVERIFIED items and each open decision.</code></pre>
   </section>
 
   <section id="execution-log">
@@ -1821,6 +1925,7 @@ reply gives the user each result with the UNVERIFIED items.</code></pre>
         <tr><td>2026-12-17T10:00Z</td><td>EF9.3</td><td>Round 1 of the council complete. Fixed the confirmed findings (queued report against a user change, old click before the device chooser, reconnect message, deploy compiler flags, three comments, one line order, one new test). Declined the worker update finding after three runs that did not reproduce it.</td><td><code>5e1e800</code>, <code>bd9a8b9</code>, <code>1511158</code>, <code>a9082a6</code>, <code>4d4d3e3</code>; <code>proof/efficiency/ef9.3.txt</code></td></tr>
         <tr><td>2026-12-17T10:22Z</td><td>EF9.3</td><td>Round 2 of the council complete. Fixed the confirmed findings (a profile snapshot and a slider press read values older than a queued report; the text for a device that the search did not find; the comment at the worker update). Declined the repeated worker update finding as a trade-off for the owner. No round 3.</td><td><code>1224e0a</code>, <code>4359ee4</code>, <code>8cee791</code>; <code>proof/efficiency/ef9.3.txt</code></td></tr>
         <tr><td>2026-12-17T10:35Z</td><td>EF9.3</td><td>After round 2, an inspection of the third condition that refuses a report (a profile transition) found one more defect of the round 2 class: a profile click lost a queued report for the default profile, and a later click wrote the older values. Red and green probe results. Fixed with one call in the click handler.</td><td><code>9096277</code>; <code>proof/efficiency/ef9.3.txt</code></td></tr>
+        <tr><td>2026-12-17T14:39Z</td><td>Plan</td><td>The user asked for the push, the pull request, the merge, and the deploy, then for a fix of each open finding and a cleanup. Added EF10.1, EF11.1 to EF11.10, and EF12.1. The cleanup task has the new ID EF12.2 and waits for pull request 2. Decisions D6 to D8.</td><td>This commit</td></tr>
       </tbody>
     </table>
   </section>
