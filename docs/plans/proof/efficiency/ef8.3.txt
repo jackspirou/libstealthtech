@@ -1,0 +1,30 @@
+EF8.3 cross-origin probe
+========================
+
+Date: 2026-12-17. Host: macOS arm64.
+
+Probe: start `stealthtech serve` on a local port, then send one preflight
+request from a different origin:
+
+  curl -s -o /dev/null -D - -X OPTIONS \
+    -H "Origin: https://example.org" \
+    -H "Access-Control-Request-Method: POST" \
+    -H "Access-Control-Request-Headers: content-type" \
+    http://127.0.0.1:<port>/api/volume
+
+Before (release binary of fc74122):
+  HTTP/1.1 200 OK
+  access-control-allow-methods: *
+  access-control-allow-headers: *
+  access-control-allow-origin: *
+
+After (debug binary of b28dda7):
+  HTTP/1.1 405 Method Not Allowed
+  allow: POST
+  (no access-control-* header)
+
+After, same-origin read `GET /api/state`: HTTP/1.1 200 OK with the JSON state.
+
+Why no suite test: the router needs a Bluetooth adapter to build its state,
+and CI has none. The layer cannot come back without a new manifest
+dependency, and a review sees that change.

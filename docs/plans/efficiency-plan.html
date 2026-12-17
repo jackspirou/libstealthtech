@@ -1102,14 +1102,14 @@
 
   <section id="current-resume-state">
     <h2>Current resume state</h2>
-    <p>Updated: 2026-12-17T06:05Z.</p>
+    <p>Updated: 2026-12-17T06:20Z.</p>
     <table>
       <thead><tr><th>Field</th><th>Current state</th></tr></thead>
       <tbody>
-        <tr><td>Next action</td><td>Do <a href="#task-EF1.3">EF1.3</a>: run <code>cargo update</code>, remove the two unused dependencies that cargo reports, run <code>make ci</code>.</td></tr>
-        <tr><td>In progress</td><td>EF1.3.</td></tr>
-        <tr><td>Worktree</td><td><code>.worktrees/efficiency</code>, branch <code>efficiency-fixes</code>, work HEAD 09acb0d, clean.</td></tr>
-        <tr><td>Verification</td><td>On 09acb0d with rustc 1.100.1: <code>make ci</code> exit 0, 88 tests passed. <code>make wasm-embed</code> exit 0.</td></tr>
+        <tr><td>Next action</td><td>Do <a href="#task-EF2.1">EF2.1</a>: add the early-exit scan methods to <code>rust/core/src/ble/scanner.rs</code> with a pure match function and its test.</td></tr>
+        <tr><td>In progress</td><td>EF2.1.</td></tr>
+        <tr><td>Worktree</td><td><code>.worktrees/efficiency</code>, branch <code>efficiency-fixes</code>, work HEAD f8e2d3d, clean.</td></tr>
+        <tr><td>Verification</td><td>On b28dda7 with rustc 1.100.1: <code>make ci</code> exit 0, 88 tests passed. On f8e2d3d: <code>actionlint</code> exit 0.</td></tr>
         <tr><td>Running processes</td><td>None.</td></tr>
         <tr><td>Required reads</td><td>The task block of the next task. <a href="#invariants">Invariants</a>.</td></tr>
         <tr><td>Unresolved</td><td>None that blocks. The user decides on a push or a pull request after the council.</td></tr>
@@ -1252,12 +1252,12 @@
         <tr id="EF0.1" data-status="done"><td>EF0.1</td><td>Baseline: pin the commit, record checks and sizes.</td><td><code>done</code></td><td>2026-12-16. fc74122, rustc 1.100.1. <code>make ci</code> exit 0, 88 passed (57 protocol, 29 wasm, 2 doc). Binary 5,103,824 B. WASM 176,899 B raw, 73,978 B gzip. Export 435,308 B raw. <a href="proof/efficiency/ef0.1.txt">ef0.1.txt</a>.</td></tr>
         <tr id="EF1.1" data-status="done"><td>EF1.1</td><td>Rust update: toolchain 1.100.1, <code>rust-version</code>, README badge.</td><td><code>done</code></td><td>2026-12-16. 9ee7a94. <code>rust-version</code> and clippy <code>msrv</code> 1.100, README badge 1.100+. <code>make ci</code> exit 0, 88 passed.</td></tr>
         <tr id="EF1.2" data-status="done"><td>EF1.2</td><td>Rust update: edition 2024 and resolver 3.</td><td><code>done</code></td><td>2026-12-16. 09acb0d. <code>cargo fix --edition</code> changed no file. Its drop-order notes name futures, errors, and byte buffers. The one lock case is the scanner guard in <code>scan_devices</code>, where only the order at function end changes. Two <code>collapsible_if</code> findings fixed with let chains. Style edition 2024 changed import order and two assert layouts. <code>make ci</code> exit 0, 88 passed. <code>make wasm-embed</code> exit 0, WASM 176,899 B.</td></tr>
-        <tr id="EF1.3" data-status="in_progress"><td>EF1.3</td><td>Rust update: compatible dependency updates.</td><td><code>in_progress</code></td><td></td></tr>
-        <tr id="EF1.4" data-status="todo"><td>EF1.4</td><td>Rust update: btleplug 0.11 to 0.13.</td><td><code>todo</code></td><td></td></tr>
-        <tr id="EF1.5" data-status="todo"><td>EF1.5</td><td>Rust update: uniffi 0.29 to 0.33.</td><td><code>todo</code></td><td></td></tr>
-        <tr id="EF1.6" data-status="todo"><td>EF1.6</td><td>Rust update: tower-http (update or removal with EF8.3).</td><td><code>todo</code></td><td></td></tr>
-        <tr id="EF1.7" data-status="todo"><td>EF1.7</td><td>Rust update: GitHub Actions major versions.</td><td><code>todo</code></td><td></td></tr>
-        <tr id="EF2.1" data-status="todo"><td>EF2.1</td><td>Items 1 and 6: scan returns at the first match, also for <code>--address</code>.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF1.3" data-status="done"><td>EF1.3</td><td>Rust update: compatible dependency updates.</td><td><code>done</code></td><td>2026-12-17. 8ee7e41. <code>cargo update</code>: tokio 1.54.2, axum 0.8.9, serde 1.0.230, wasm-bindgen 0.2.130, and the rest of the lock file. Removed <code>serde_json</code> from core and <code>serde-wasm-bindgen</code> from wasm (cargo reports both as unused). <code>make ci</code> exit 0, 88 passed. <code>make wasm-embed</code> exit 0. The WASM grew from 176,899 B to 187,259 B with wasm-bindgen 0.2.130. EF4.1 owns the size.</td></tr>
+        <tr id="EF1.4" data-status="done"><td>EF1.4</td><td>Rust update: btleplug 0.11 to 0.13.</td><td><code>done</code></td><td>2026-12-17. 92d56d5. btleplug 0.13.6 builds with no source change. <code>make ci</code> exit 0, 88 passed. Re-read in 0.13.6: <code>characteristics()</code> clones the service set on each call. The notification channel and the central event channel are broadcast channels with capacity 16. <code>CentralEvent</code> has the new variants <code>RssiUpdate</code> and <code>DeviceServicesModified</code>. <code>ScanFilter</code> is unchanged. New: <code>retrieve_peripherals()</code> and <code>connect_with_timeout()</code>. BLE behavior on hardware is UNVERIFIED.</td></tr>
+        <tr id="EF1.5" data-status="done"><td>EF1.5</td><td>Rust update: uniffi 0.29 to 0.33.</td><td><code>done</code></td><td>2026-12-17. 7eed8b7. uniffi 0.33.0 builds with no source change. <code>make ci</code> exit 0, 88 passed. No binding consumer is in the repository, so generated Swift and Kotlin code is UNVERIFIED.</td></tr>
+        <tr id="EF1.6" data-status="done"><td>EF1.6</td><td>Rust update: tower-http (update or removal with EF8.3).</td><td><code>done</code></td><td>2026-12-17. b28dda7. Removed with the CORS layer of EF8.3. <code>Cargo.lock</code> has no tower-http entry. <code>make ci</code> exit 0, 88 passed.</td></tr>
+        <tr id="EF1.7" data-status="done"><td>EF1.7</td><td>Rust update: GitHub Actions major versions.</td><td><code>done</code></td><td>2026-12-17. 66ffd8f. checkout v7, cache v6, upload-artifact v7, download-artifact v8, upload-pages-artifact v5, deploy-pages v5, each read from its release notes. The breaking notes do not apply: no <code>pull_request_target</code> trigger, downloads by name, no hidden file in the Pages artifact. <code>actionlint</code> exit 0 at f8e2d3d. A run on GitHub is UNVERIFIED until a push.</td></tr>
+        <tr id="EF2.1" data-status="in_progress"><td>EF2.1</td><td>Items 1 and 6: scan returns at the first match, also for <code>--address</code>.</td><td><code>in_progress</code></td><td></td></tr>
         <tr id="EF2.2" data-status="todo"><td>EF2.2</td><td>Item 2: server reconnect without a full 5 s scan.</td><td><code>todo</code></td><td></td></tr>
         <tr id="EF2.3" data-status="todo"><td>EF2.3</td><td>Item 7: bridge connect without a fixed 10 s scan.</td><td><code>todo</code></td><td></td></tr>
         <tr id="EF2.4" data-status="todo"><td>EF2.4</td><td>Item 8: connect returns when the state burst is complete, 500 ms is the limit.</td><td><code>todo</code></td><td></td></tr>
@@ -1284,11 +1284,11 @@
         <tr id="EF5.7" data-status="todo"><td>EF5.7</td><td>Item 26: idle WebSocket work and <code>transition: all</code>.</td><td><code>todo</code></td><td></td></tr>
         <tr id="EF6.1" data-status="todo"><td>EF6.1</td><td>Item 27: the binary embeds the doc pages only.</td><td><code>todo</code></td><td></td></tr>
         <tr id="EF6.2" data-status="todo"><td>EF6.2</td><td>Item 28: release profile, tokio features, runtime.</td><td><code>todo</code></td><td></td></tr>
-        <tr id="EF6.3" data-status="todo"><td>EF6.3</td><td>Item 29: CI builds one time, with a smaller cache and a pinned wasm-pack.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF6.3" data-status="done"><td>EF6.3</td><td>Item 29: CI builds one time, with a smaller cache and a pinned wasm-pack.</td><td><code>done</code></td><td>2026-12-17. e3224f2. No CI log was available: <code>gh run list</code> returns no run, and the last master commit is from 2026-03-06. Changes: the release job does not wait for the check job, and deploy waits for both. Separate cache keys for check and release. The release cache holds the wasm-pack tool directory. One composite action installs wasm-pack 0.14.0 with a SHA-256 check. The install script ran locally against temporary directories: exit 0 with the correct checksum, exit 1 with a wrong one. wasm-pack 0.15.2 is one day old and is not tested here. <code>actionlint</code> exit 0 at f8e2d3d. A run on GitHub is UNVERIFIED until a push.</td></tr>
         <tr id="EF7.1" data-status="todo"><td>EF7.1</td><td>Item 30: small items (packet buffer, characteristic cache, address compare, clones, boxed future, enum parsing, unused config).</td><td><code>todo</code></td><td></td></tr>
-        <tr id="EF8.1" data-status="todo"><td>EF8.1</td><td>Defect: macOS release runners that do not exist.</td><td><code>todo</code></td><td></td></tr>
-        <tr id="EF8.2" data-status="todo"><td>EF8.2</td><td>Defect: release binaries have no WASM.</td><td><code>todo</code></td><td></td></tr>
-        <tr id="EF8.3" data-status="todo"><td>EF8.3</td><td>Defect: server accepts requests from each origin.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF8.1" data-status="done"><td>EF8.1</td><td>Defect: macOS release runners that do not exist.</td><td><code>done</code></td><td>2026-12-17. f8e2d3d. Both macOS targets build on <code>macos-latest</code> with <code>--target</code>. Before the change <code>actionlint</code> reported <code>macos-13</code> as unknown. After: exit 0. The x86_64 cross build on an arm64 runner is UNVERIFIED until a tag.</td></tr>
+        <tr id="EF8.2" data-status="done"><td>EF8.2</td><td>Defect: release binaries have no WASM.</td><td><code>done</code></td><td>2026-12-17. f8e2d3d. A <code>wasm</code> job builds the package one time. Each matrix job downloads it into <code>static/pkg</code> before <code>cargo build</code>. The release job downloads only <code>stealthtech-*</code>, so the package does not become a release asset. <code>actionlint</code> exit 0. UNVERIFIED until a tag.</td></tr>
+        <tr id="EF8.3" data-status="done"><td>EF8.3</td><td>Defect: server accepts requests from each origin.</td><td><code>done</code></td><td>2026-12-17. b28dda7. No file in the repository calls the API from a different origin. Probe: the baseline answers a preflight with <code>access-control-allow-origin: *</code>, and the new binary answers 405 with no such header. A same-origin <code>GET /api/state</code> returns 200. No suite test: the router needs a Bluetooth adapter, and the layer cannot return without a manifest change. The bind address is unchanged. <a href="proof/efficiency/ef8.3.txt">ef8.3.txt</a>.</td></tr>
         <tr id="EF9.1" data-status="todo"><td>EF9.1</td><td>Final checks and measurements.</td><td><code>todo</code></td><td></td></tr>
         <tr id="EF9.2" data-status="todo"><td>EF9.2</td><td>Review gate: <code>autoreview</code>.</td><td><code>todo</code></td><td></td></tr>
         <tr id="EF9.3" data-status="todo"><td>EF9.3</td><td>Council review.</td><td><code>todo</code></td><td></td></tr>
@@ -1785,6 +1785,11 @@ reply gives the user each result with the UNVERIFIED items.</code></pre>
         <tr><td>2026-12-16</td><td>EF0.1</td><td>baseline</td><td>rustup stable 1.96.1 to 1.100.1. <code>make ci</code> exit 0, 88 passed. Sizes in ef0.1.txt.</td></tr>
         <tr><td>2026-12-16</td><td>EF1.1</td><td>done</td><td>9ee7a94. <code>make ci</code> exit 0, 88 passed.</td></tr>
         <tr><td>2026-12-16</td><td>EF1.2</td><td>done</td><td>09acb0d. <code>make ci</code> exit 0, 88 passed. <code>make wasm-embed</code> exit 0.</td></tr>
+        <tr><td>2026-12-17</td><td>EF1.3</td><td>done</td><td>8ee7e41. <code>make ci</code> exit 0, 88 passed.</td></tr>
+        <tr><td>2026-12-17</td><td>EF1.4</td><td>done</td><td>92d56d5. <code>make ci</code> exit 0, 88 passed.</td></tr>
+        <tr><td>2026-12-17</td><td>EF1.5</td><td>done</td><td>7eed8b7. <code>make ci</code> exit 0, 88 passed.</td></tr>
+        <tr><td>2026-12-17</td><td>EF1.6 EF8.3</td><td>done</td><td>b28dda7. Probe in ef8.3.txt.</td></tr>
+        <tr><td>2026-12-17</td><td>EF1.7 EF6.3 EF8.1 EF8.2</td><td>done</td><td>66ffd8f, e3224f2, f8e2d3d. <code>actionlint</code> exit 0. Done before their ledger position because EF1.7 changes the same three files.</td></tr>
       </tbody>
     </table>
   </section>
