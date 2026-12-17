@@ -65,9 +65,10 @@ The glue file is the same in the two builds.
 
 Note: the package in `static/pkg` during the earlier probes (42,060 B,
 16,799 B gzip, built 2 minutes before commit 0bce5cf) is not equal to a
-new build with 16 units (41,836 B). The two have the same exports and
-the same strings, and the same glue file. EF9.1 builds the package again
-and measures it.
+new build with 16 units (41,836 B). The two have the same 46 exports,
+the same 6 imports, and the same glue file. A compare of the printable
+text finds the same words in a different layout of the data. EF9.1
+builds the package again and measures it.
 
 Checks
 ------
