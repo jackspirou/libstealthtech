@@ -588,11 +588,9 @@ async fn connect(state: AppState, address: String) -> axum::response::Response {
             } else {
                 StatusCode::BAD_GATEWAY
             };
-            return (
-                status,
-                Json(serde_json::json!({ "error": format!("Connection failed: {}", e) })),
-            )
-                .into_response();
+            // The cause only. The page adds "Connection failed: " to each
+            // connect error.
+            return (status, Json(serde_json::json!({ "error": msg }))).into_response();
         }
     };
 
