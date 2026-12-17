@@ -248,3 +248,187 @@ UNVERIFIED
 - All GitHub workflow runs (nothing was pushed).
 - Each path that needs hardware. No probe connected to a real device.
 - The worker update in browsers other than Chrome.
+
+Round 2
+-------
+
+Round 2 reviewed commit b8188df (the code with the round 1 fixes). Each
+member got one brief with the round 1 findings, fixes, and decisions,
+and worked alone.
+
+| Member          | Score | Conclusion                                   |
+|-----------------|-------|----------------------------------------------|
+| GPT-6.1 Sol     | 8/10  | Ready after the two listed fixes             |
+| Claude Opus 5.5 | 8/10  | Ready to merge                               |
+| Gemini Neon     | 9/10  | Ready to merge, after one green CI run       |
+
+Each member agreed with the round 1 fixes and with the decisions on the
+API removals, the follow-up items, and the four small items. Sol found
+the fix of F1 not complete (R2-1). Opus and Neon, who reported F2 in
+round 1, agreed with the F2 decision. Sol did not (see "Declined
+findings, round 2").
+
+Accepted findings, round 2
+--------------------------
+
+R2-1 (Sol 2, minor; added by this work). A profile snapshot read values
+older than a report that waited for a frame.
+  Fix: `buildProfileFromSliders` shows the queued report first. All four
+  callers need this. Two paths call `showValues`, and each clears the
+  queue first, so the call from `showValues` does nothing. Before this
+  work each report showed at once, so the fix gives the earlier order
+  back.
+  A second reader, found by inspection during this check (no member
+  reported it): a press on a slider before the frame lost the queued
+  report, because `setSlider` refuses a value while `_dragging` is set.
+  Fix: the `pointerdown` handler shows the queued report before it sets
+  `_dragging`.
+  Probe (exported site, a device object made by the probe):
+
+  | Part                           | Before (b8188df)   | After (8cee791) |
+  |--------------------------------|--------------------|-----------------|
+  | A: volume report 25 queued,    | profile volume 18, | profile 25,     |
+  | user saves a new profile       | then slider 25     | slider 25       |
+  | B: user sets the bass, volume  | profile volume 25, | profile 27,     |
+  | report 27 queued, the page     | then slider 27     | slider 27       |
+  | saves the active profile       |                    |                 |
+  | C: volume report 30 queued,    | slider 27          | slider 30       |
+  | user presses the slider and    |                    |                 |
+  | does not move it               |                    |                 |
+
+  The three probes of F1 give the same results after the fix (slider
+  30, Mute on, no mode; the same three writes).
+  No permanent test: the suite has no browser seam, as for F1.
+
+R2-2 (Neon 1.3, nit; added by this work). A connect to a device that is
+not in the scan results runs a search of at most 20 s. When the search
+found nothing, the reply still said "Device not found in scan results.
+Please scan again."
+  Fix: the text is now "Device not found. Make sure that it is on and
+  in range, then try again." No test and no page file used the old
+  text.
+  Probe: `POST /api/connect` on the local server with the made-up
+  address 00:11:22:33:44:55. The search is a read-only scan. No connect.
+    before: status 404 after 20.0 s, the old text
+    after:  status 404 after 20.0 s, the new text
+
+R2-3 (from Sol 1). The comment at `skipWaiting` in sw-export.js read as
+if its condition removed each risk. The comment now names the risk that
+stays. The code did not change.
+
+Declined findings, round 2
+--------------------------
+
+Sol 1 (major; repeats F2). "Worker activation can divide one page load
+between two builds." Sol's sequence: worker 1 controls a tab; a second
+tab starts the install of worker 2; a navigation gets the index.html of
+worker 1; worker 2 takes control; the page gets its other files from
+worker 2.
+  This sequence is valid by the worker lifecycle. It is the remaining
+  risk that the F2 record above already gives: a page load that starts
+  some milliseconds before the change of the worker. Sol did not
+  reproduce it, and round 2 gave no new measurement. Opus and Neon
+  found no other sequence.
+  The two choices are a trade-off, which a probe cannot decide:
+    - Keep `skipWaiting` (the current code): a rare load with files of
+      two builds, in the first seconds after the first load after a
+      deploy. A reload corrects it.
+    - Remove `skipWaiting` (Sol): each load has files of one build, but
+      a new build shows only after each tab and each installed window
+      of the site closes. A reload does not start it.
+  Not changed. This is a decision for the owner before the first
+  deploy. Sol's other proposals (a coordinated reload, or file URLs and
+  caches for each build) are a new design, outside this work.
+
+Opus F1 (minor). During a connect, a control request from a second tab
+gets 400 "No device connected" at once, and the second tab still shows
+"connected".
+  The reply at once is the rule that `with_device` has on purpose: a
+  connect can hold the session for a search of 20 s, and no device is
+  connected in that time. Recorded as a behavior change. The server
+  sent no message to the other tabs for a disconnect before this work
+  (`disconnect_device` at fc74122), so that part was present before.
+
+Opus F2 (nit; present before). The toast "Connection failed:
+Connection failed: ..." after a failed connect on the server page. Both
+paths had it at fc74122: `autoReconnect` called `connectToDevice`, which
+shows the text. Follow-up item.
+
+Opus F3 (nit; present before). style.css has 1,585 lines (1,760 at
+fc74122) and no ownership reason. The reason: it is the one style sheet
+of the control page. The doc styles moved to docs.css in this work.
+Reported to the owner with shared.js (1,968 lines now, 1,946 at
+fc74122).
+
+Neon 1.1 (minor; present before). During the first 500 ms of a connect,
+the WebSocket messages say `connected: true` before the session
+exists, so a control request in that time gets 400. Present at fc74122
+(the same loop before the device was stored). Follow-up item.
+
+Neon 1.2 (nit). `setCardCollapsed` records the new state before the
+write to storage. Not changed: the proposed exchange of the two lines
+would store the old state, because the write reads the recorded
+state. No call repeats a value after a failed write (the callers are
+`initCollapse`, the two toggle handlers, and the reset), so no caller
+sees a difference from fc74122.
+
+Neon, risk 3 (added by this work). A `POST /api/connect` that the
+client drops during the search does not stop the scan of the adapter.
+The page sets no time limit and no abort on the request, so only a
+reload or a closed tab in those 20 s drops it. The next search or scan
+stops the scan. Follow-up item, with the dropped connect request of
+round 1.
+
+Found by inspection, present before (the same code at fc74122): a press
+on a slider with no move sets `_dragging`, and no `change` event comes,
+so the slider refuses reports until its next change. Not probed.
+Follow-up item.
+
+Recommendations not applied, round 2
+------------------------------------
+
+- Opus: a "disconnected" message to each tab from `SessionGuard::end`.
+  A new function for more than one tab. The work load is one user.
+- Opus, Neon: one green CI run, and a release run on a test tag. These
+  need a push or a tag, which the owner did not authorize. UNVERIFIED.
+- Opus, Neon: a hardware check of connect, a profile, and a reconnect.
+  This needs the agreement of the owner.
+- Neon: `Promise.all` for the navigation promises of the retire worker.
+  Optional; no failure shown.
+- Sol (a note on the WASM tests): the native tests call `encode_action`
+  and thus do not cover the conversion of the JS value. The conversion
+  has probe evidence (ef4.1.txt, and each browser check writes through
+  the built WASM).
+
+Checks after the round 2 fixes (8cee791)
+----------------------------------------
+
+| Check              | Result                                            |
+|--------------------|---------------------------------------------------|
+| `make wasm-embed`  | exit 0                                            |
+| `make ci`          | exit 0. 104 tests passed, 0 failed: protocol 63,  |
+|                    | wasm 29, cli 9, core unit 1, core doc-tests 2     |
+| `make release`     | exit 0                                            |
+| `actionlint`       | exit 0                                            |
+| Browser check      | Server page and exported site: one chooser call,  |
+| (ef9.1.txt)        | the same writes as in ef9.1.txt, no page error    |
+
+Sizes after the round 2 fixes, raw / gzip in bytes: release binary
+4,583,312; shared.js 65,713 / 15,525; app page (6 files) 202,673 /
+53,054; export (18 files) 310,625 / 90,853. Against the baseline the
+app page is 131,551 B smaller raw (-39.4%) and 55,478 B smaller with
+gzip (-51.1%). shared.js has 1,968 lines.
+
+Behavior changes, round 2
+-------------------------
+
+- A profile snapshot and a slider press show a queued report first.
+- The reply for a device that the search did not find has a new text.
+
+Round 3
+-------
+
+None. After the round 2 fixes no material defect with an action is
+open. The fixes of round 2 have probe evidence, and no council member
+reviewed them. The one disagreement that stays (Sol 1) is a trade-off
+for the owner.
