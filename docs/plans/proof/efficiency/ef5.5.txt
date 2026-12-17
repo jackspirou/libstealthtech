@@ -1,0 +1,116 @@
+EF5.5  A sound profile is one request in server mode
+===================================================
+
+Date: 2026-12-17. Work commit: 090cc99. Old code: 60f8d58.
+Tool: chrome-devtools CLI 1.9.0, page of `stealthtech serve` on a local
+port, probe as in ef5.2.txt. curl for the server with no device. No device
+was in use.
+
+Design
+------
+
+Server: `POST /api/actions` takes `{"actions": [{"action", "value"}]}`.
+An action name is a name of `Command::from_action`, which stays the one
+table of these names. The value is a number, `true` or `false`, or a name.
+The handler makes the command of each action and encodes it before the
+first write, so a list with one bad action writes nothing. Then it takes
+the device session one time and sends each command in order. A write that
+fails stops the list. The limit is 16 actions (a profile has 8).
+
+Core: `StealthTechDevice::send(Command)` sends one command and records its
+value in the state. It replaces the private `send_command`. Each `set_`
+method is now one call of `send`, so the state value of a command has one
+owner.
+
+Page: the server transport offers `sendAll(actions)`. sendProfileCommands
+builds one list of actions. With `sendAll` it makes one request. With no
+`sendAll` (Web Bluetooth) it makes one write for each action, in the same
+order as before.
+
+Suite test
+----------
+
+`serve::api::tests::a_list_of_actions_gives_each_command_in_order_or_no_command`
+(new, kept: the handler has no other test, because the suite has no
+device).
+
+- Red: `cargo test -q -p stealthtech-tools a_list_of_actions`, with a
+  command function that gave an empty list:
+  `left: Ok([])  right: Ok([SetInput(Aux), SetSoundMode(Music),
+  SetVolume(20), SetMute(true)])`, 0 passed, 1 failed.
+- Green: the same command, 1 passed, 0 failed.
+
+Probe 1: requests of the page
+-----------------------------
+
+The probe answers each API request itself and records each POST. "Commands"
+is the list of actions in the requests, in order.
+
+| Case                              | Before (60f8d58)       | After (090cc99)        |
+|-----------------------------------|------------------------|------------------------|
+| Apply a profile                   | 8 requests             | 1 request              |
+| Click the active profile (restore | 8 requests             | 1 request              |
+| the defaults)                     |                        |                        |
+| Commands of each case above       | input mode volume bass | equal                  |
+|                                   | treble balance         |                        |
+|                                   | center-volume          |                        |
+|                                   | rear-volume            |                        |
+| State report 150 ms after the     | refused (slider stays) | refused (slider stays) |
+| profile                           |                        |                        |
+| State report 1,100 ms after       | shown                  | shown                  |
+| A request that fails              | 1 request (input),     | 1 request (the list),  |
+|                                   | profile not active,    | profile not active,    |
+|                                   | toast "Failed to apply | the same toast         |
+|                                   | profile: Probe         |                        |
+|                                   | failure"               |                        |
+| Two profile clicks in one task    | 8 requests, only the   | 1 request, only the    |
+|                                   | second profile         | second profile         |
+| Two profile clicks 30 ms apart    | 16 requests, first     | 2 requests, first      |
+|                                   | profile then second    | profile then second    |
+| Transport with no sendAll         | 0 requests, 8 writes   | 0 requests, 8 writes   |
+|                                   | in the order above     | in the same order      |
+
+The shown sliders, input, sound mode, and active profile are equal in each
+case. Page errors: 0 before, 0 after.
+
+Probe 2: the server with no device
+----------------------------------
+
+| Request body                                    | Reply                           |
+|-------------------------------------------------|---------------------------------|
+| volume 20, mute true                            | 400 "No device connected"       |
+| volume 20, then action "warp"                   | 400 "Unknown action: warp"      |
+| volume 300                                      | 422 (the value is not a level)  |
+| empty list                                      | 400 "No device connected"       |
+
+Checks
+------
+
+- `node --check` for shared.js and app.js: no error.
+- `make ci`: exit 0, 103 tests passed (8 in the CLI crate, 7 before).
+- shared.js: 1,954 lines (1,968 before).
+
+Behavior changes
+----------------
+
+- A list with an action that is not valid gives 400 and no write. Before,
+  the page sent the commands one at a time, so the writes before the bad
+  one were done.
+- A second profile click while the request of the first is in progress:
+  the server now completes the list of the first profile, then the list of
+  the second. Before, the page stopped the first profile after its current
+  request. The result is the second profile in the two cases.
+- The fixed wait of 800 ms after a profile stays. The device confirms each
+  write with a notification and sends no end mark, so the page has no
+  event to wait for.
+- Core API: `StealthTechDevice::send` is new and public.
+
+UNVERIFIED
+----------
+
+- The list on a connected device. The server sends the 8 writes with no
+  HTTP round trip between them. Before, a round trip on the local host
+  came between two writes. I did not connect to a device.
+- The state value of each command after the move to `send`. No suite test
+  has a device. The move is one line for each `set_` method, and the diff
+  shows the same field for each command.
