@@ -114,7 +114,7 @@ requests. To send nothing, use `--no-analytics` or set `DO_NOT_TRACK=1`.
 
 | Layer | Status |
 |-------|--------|
-| BLE Discovery & Connection | **Working** -- scanning, auto-reconnect with exponential backoff |
+| BLE Discovery & Connection | **Working** -- scanning and connection. A reconnection after a lost link cannot succeed on macOS, and it is not verified on Linux and Windows |
 | GATT Service Enumeration | **Working** -- full profile dump and read-all tools |
 | BLE Traffic Monitoring | **Working** -- real-time notification capture with logging |
 | Protocol Command Encoding | **Complete** -- all commands fully mapped with real UUIDs |
