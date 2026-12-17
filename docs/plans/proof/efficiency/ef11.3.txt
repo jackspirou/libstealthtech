@@ -1,0 +1,41 @@
+EF11.3: a session ends when its BLE link goes down
+
+Commit: a9e4be4.
+
+No suite test. The link check needs a session with a connected device. Connection holds
+a btleplug peripheral, which no test can make, so its reconnection and its error text
+have no seam. The plan does not permit a mock BLE adapter.
+
+Checks that ran:
+  make ci exit 0: 63 + 29 + 11 + 2 + 1 = 106 tests passed.
+  Probe: `stealthtech serve` on this Mac with no session, requests with curl. The connect
+  address is the made-up address 00:11:22:33:44:55.
+    GET /api/state after 5 s                      200 in 0.001 s, connected: false
+    POST /api/volume                              400 in 0.001 s
+    POST /api/connect, client gone at 1 s
+    then POST /api/disconnect                     200 in 18.985 s (as in EF11.2)
+    lines with "link of the session" or "panicked" in the server log: 0
+  Thus the link check does not hold the session and ends no session when there is none.
+  The page side of the session-end message is in ef11.4.txt (frame only: the page shows
+  the disconnected state and one log line).
+
+Source reading of btleplug 0.13.6 (not a run):
+  A notification stream does not end when the link goes down, so the forwarder gets no
+  signal. is_connected() of a peripheral that CoreBluetooth removed replies "not
+  connected". After each disconnect on macOS, connect() on the same peripheral handle
+  replies "Peripheral no longer available" until a new scan finds the device.
+
+Behavior change of the server: no attempt to connect again during a command
+(max_reconnect_attempts 0). A command that fails replies at once with status 500 and
+"BLE write failed: <cause>". Before, the 10 attempts held the session for as long as 2
+minutes.
+
+UNVERIFIED, because each needs the hardware:
+  - the server ends the session in about 2 s after a real link loss;
+  - the page shows its Reconnect row then, and a click connects again;
+  - a scan during a session keeps a handle of the session device (source reading), and
+    the removal of that handle at the end of the session;
+  - Connection::reconnect() subscribes again and the notifications continue.
+NOT FIXED: Connection::reconnect() on macOS. By the source reading above it cannot
+connect again on the same handle. The CLI and the bridge use it. A fix needs a new
+search for the device in the library, and a run on the hardware.

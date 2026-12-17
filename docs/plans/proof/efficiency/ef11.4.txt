@@ -1,0 +1,35 @@
+EF11.4: the WebSocket messages agree with the session
+
+Commit: 4893297.
+
+Suite test (kept): serve::api::tests::the_forwarder_sends_the_connect_burst_before_each_later_notification
+It guards the order of the WebSocket messages after a connect. No other check sees it.
+  Red, with a forwarder that did not send the burst:
+    cargo test -p stealthtech-tools the_forwarder
+    assertion `left == right` failed
+      left: ["Volume: 20/36"]
+     right: ["Volume: 18/36", "Volume: 19/36", "Volume: 20/36"]
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out
+  Green: cargo test -p stealthtech-tools
+    test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+  make ci exit 0: 63 + 29 + 11 + 2 + 1 = 106 tests passed.
+
+No suite test for the session-end message: end_session needs a session, and a session
+needs a connected device.
+
+Probe 1: the page with the two reports of one disconnect, in Chrome
+  The probe answers /api/state, /api/connect, and /api/disconnect itself, and it gives the
+  session-end frame to the WebSocket object of the page. No device and no radio is in use.
+  "Lines" is the count of "Disconnected from device" in the log.
+                                              before (484c6be)        after
+    frame, then the reply to the disconnect   2 lines                 1 line
+    reply to the disconnect, then the frame   2 lines                 1 line
+    frame only (a second page)                1 line, disconnected    1 line, disconnected
+    frame during a connect of this page       panel "disconnected",   panel "connecting",
+                                              1 line                  0 lines
+
+Probe 2: page behavior in Chrome, 16 outputs compared with the build before the change
+  16 of 16 equal.
+
+UNVERIFIED: the session-end message of the server with a real session, and the time of
+the burst messages on a real connect. These need the hardware.
