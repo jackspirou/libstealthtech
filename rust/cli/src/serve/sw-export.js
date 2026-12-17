@@ -15,9 +15,11 @@ self.addEventListener("install", (event) => {
     // that the page loaded a moment ago does not come a second time.
     //
     // `skipWaiting` gives a new build to the next load, with no wait for the
-    // close of each open page. This is safe only while the app page requests
-    // all its files when it loads: an open page of the older build that
-    // requests a file later gets the file of the new build.
+    // close of each open page. This needs an app page that requests all its
+    // files when it loads: an open page of the older build that requests a
+    // file later gets the file of the new build. One risk stays: a load that
+    // starts some milliseconds before the change of the worker can get files
+    // of two builds. A reload corrects that load.
     const requests = APP_FILES.map((file) => new Request(file, { cache: "no-cache" }));
     event.waitUntil(
         caches
