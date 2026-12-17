@@ -255,6 +255,11 @@ async function connect() {
         setCardConnecting("Connecting...");
 
         await wasmReady;
+        // The browser opens the device chooser only for a recent click. After
+        // a slow load of the WASM module, the click is too old.
+        if (navigator.userActivation && !navigator.userActivation.isActive) {
+            throw new Error("Bluetooth control loaded slowly. Try to connect again.");
+        }
         bleDevice = await navigator.bluetooth.requestDevice({
             filters: [
                 { namePrefix: "StealthTech" },
