@@ -74,6 +74,15 @@
       document.documentElement.dataset.initialMode = m;
     })();
     </script>
+    <!-- Offline use. Only the exported site has a service worker: `stealthtech
+         export` writes its sw.js, which keeps the files of this page. -->
+    <script>
+      if (document.documentElement.hasAttribute("data-export") && "serviceWorker" in navigator) {
+        window.addEventListener("load", function () {
+          navigator.serviceWorker.register("sw.js").catch(function () {});
+        });
+      }
+    </script>
 </head>
 <body>
     <header>

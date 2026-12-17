@@ -53,6 +53,9 @@ clap = { version = "4", features = ["derive"] }
 # Hex encoding for BLE payloads
 hex = "0.4"
 
+# Build hash of the exported site (rust-embed has the same crate)
+sha2 = "0.11"
+
 # UUID handling
 uuid = { version = "1", features = ["serde"] }
 

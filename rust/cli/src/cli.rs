@@ -113,7 +113,8 @@ enum Commands {
     ///
     /// Outputs a self-contained static website that works with Web Bluetooth
     /// directly in Chrome. Can be opened from file:// or hosted on any
-    /// static server.
+    /// static server. A hosted copy keeps the files of its app page in a
+    /// service worker, so the page opens again with no network.
     Export {
         /// Output directory for static files.
         #[arg(long, default_value = ".")]
