@@ -336,9 +336,10 @@
         tab.classList.toggle("active", tab.dataset.mode === mode);
       });
 
-      // Show/hide connection panels
-      if (serverConnection) serverConnection.style.display = mode === "server" ? "" : "none";
-      if (bluetoothConnection) bluetoothConnection.style.display = mode === "bluetooth" ? "" : "none";
+      // Show/hide connection panels. The style sheet hides each panel that
+      // the initial mode does not name, so the shown panel needs a value.
+      if (serverConnection) serverConnection.style.display = mode === "server" ? "block" : "none";
+      if (bluetoothConnection) bluetoothConnection.style.display = mode === "bluetooth" ? "block" : "none";
 
       // Disconnect old transport (awaited so BLE lock is released)
       var oldTransport = transports[oldMode];
