@@ -15,7 +15,8 @@ use libstealthtech_core::device::StealthTechDevice;
 use libstealthtech_core::protocol::characteristics::{
     LATEST_DSP_VERSION, LATEST_EQ_VERSION, LATEST_MCU_VERSION,
 };
-use libstealthtech_core::protocol::commands::{ConfigShape, Input, SoundMode};
+use libstealthtech_core::protocol::commands::{ConfigShape, Input, Response, SoundMode};
+use uuid::Uuid;
 
 use super::state::AppState;
 
@@ -64,8 +65,11 @@ struct FirmwareStatusResponse {
 
 impl DeviceStateResponse {
     fn from_device(device: &StealthTechDevice) -> Self {
-        let state = device.state();
+        Self::connected(device.name(), device.address(), device.state())
+    }
 
+    /// The response for a connected device with this name, address, and state.
+    fn connected(name: Option<&str>, address: &str, state: &DeviceState) -> Self {
         let firmware = if state.mcu_version.is_some()
             || state.dsp_version.is_some()
             || state.eq_version.is_some()
@@ -98,8 +102,8 @@ impl DeviceStateResponse {
 
         Self {
             connected: true,
-            name: device.name().map(String::from),
-            address: Some(device.address().to_string()),
+            name: name.map(String::from),
+            address: Some(address.to_string()),
             volume: state.volume,
             bass: state.bass,
             treble: state.treble,
@@ -138,6 +142,23 @@ impl DeviceStateResponse {
             firmware: None,
         }
     }
+}
+
+/// Build the WebSocket message for one BLE notification.
+fn notification_message(
+    uuid: Uuid,
+    value: &[u8],
+    response: &Response,
+    state: Option<DeviceStateResponse>,
+) -> String {
+    serde_json::json!({
+        "type": "notification",
+        "uuid": uuid.to_string(),
+        "hex": hex::encode(value),
+        "decoded": format!("{}", response),
+        "state": state,
+    })
+    .to_string()
 }
 
 /// Whether the device has answered the state and version requests in full.
@@ -359,7 +380,6 @@ async fn connect_device(
     match device.start_notifications().await {
         Ok(stream) => {
             use futures::StreamExt;
-            use libstealthtech_core::protocol::commands::Response;
 
             let tx = state.notifications_tx.clone();
             let mut stream = stream;
@@ -382,14 +402,12 @@ async fn connect_device(
                 let response = Response::decode(notification.uuid, &notification.value);
                 device.state_mut().apply_response(&response);
                 let device_state = DeviceStateResponse::from_device(&device);
-                let msg = serde_json::json!({
-                    "type": "notification",
-                    "uuid": notification.uuid.to_string(),
-                    "hex": hex::encode(&notification.value),
-                    "decoded": format!("{}", response),
-                    "state": device_state,
-                });
-                let _ = tx.send(msg.to_string());
+                let _ = tx.send(notification_message(
+                    notification.uuid,
+                    &notification.value,
+                    &response,
+                    Some(device_state),
+                ));
             }
 
             // Spawn ongoing forwarding task that also keeps device state in sync
@@ -407,14 +425,12 @@ async fn connect_device(
                             None
                         }
                     };
-                    let msg = serde_json::json!({
-                        "type": "notification",
-                        "uuid": notification.uuid.to_string(),
-                        "hex": hex::encode(&notification.value),
-                        "decoded": format!("{}", response),
-                        "state": device_state,
-                    });
-                    let _ = tx.send(msg.to_string());
+                    let _ = tx.send(notification_message(
+                        notification.uuid,
+                        &notification.value,
+                        &response,
+                        device_state,
+                    ));
                 }
             });
         }
@@ -676,7 +692,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use libstealthtech_core::protocol::commands::Response;
+    use libstealthtech_core::protocol::characteristics::CHAR_UPSTREAM;
 
     /// The answer to the state request, in the order of the response codes
     /// in `docs/protocol-mapping.md`.
@@ -720,6 +736,52 @@ mod tests {
             state.apply_response(response);
         }
         state
+    }
+
+    #[test]
+    fn notification_message_has_the_bytes_the_decoded_text_and_the_device_state() {
+        let value = [0xCC, 0x05, 0xAA, 0x01, 0x12];
+        let response = Response::decode(CHAR_UPSTREAM, &value);
+        let state = state_after(&[vec![
+            Response::Power(true),
+            response.clone(),
+            Response::CurrentInput(Input::Bluetooth),
+            Response::Layout(1),
+        ]]);
+        let state =
+            DeviceStateResponse::connected(Some("StealthTech Sound + Charge"), "AA:BB", &state);
+
+        let text = notification_message(CHAR_UPSTREAM, &value, &response, Some(state));
+
+        let message: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            message,
+            serde_json::json!({
+                "type": "notification",
+                "uuid": "65786365-6c70-6f69-6e74-2e636f6d0001",
+                "hex": "cc05aa0112",
+                "decoded": "Volume: 18/36",
+                "state": {
+                    "connected": true,
+                    "name": "StealthTech Sound + Charge",
+                    "address": "AA:BB",
+                    "volume": 18,
+                    "bass": null,
+                    "treble": null,
+                    "center_volume": null,
+                    "rear_channel_volume": null,
+                    "balance": null,
+                    "mute": null,
+                    "power": true,
+                    "quiet_couch": null,
+                    "subwoofer_connected": null,
+                    "config_shape": "L-Shape",
+                    "input": "Bluetooth",
+                    "sound_mode": null,
+                    "firmware": null,
+                },
+            })
+        );
     }
 
     #[test]
