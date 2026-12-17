@@ -111,12 +111,13 @@ enum Commands {
         port: u16,
     },
 
-    /// Export static Web Bluetooth UI files (no server needed).
+    /// Export static Web Bluetooth UI files (no `stealthtech serve` needed).
     ///
     /// Outputs a self-contained static website that works with Web Bluetooth
-    /// directly in Chrome. Can be opened from file:// or hosted on any
-    /// static server. A hosted copy keeps the files of its app page in a
-    /// service worker, so the page opens again with no network.
+    /// directly in Chrome. Host the files on a static web server, at an
+    /// https address or on localhost: Chrome does not load the scripts of
+    /// the page from a file:// address. A hosted copy keeps the files of its
+    /// app page in a service worker, so the page opens again with no network.
     Export {
         /// Output directory for static files.
         #[arg(long, default_value = ".")]

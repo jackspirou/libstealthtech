@@ -318,6 +318,7 @@
   var modeTabsContainer = $(".mode-tabs");
   var serverConnection = $("#server-connection");
   var bluetoothConnection = $("#bluetooth-connection");
+  var noTransportBanner = $("#no-transport-banner");
 
   var _switching = false;
 
@@ -380,6 +381,21 @@
       modeTabsContainer.style.display = names.length <= 1 ? "none" : "";
     }
 
+    // With no transport script, no panel can connect. A browser does not
+    // load the Bluetooth module of the exported page from a file.
+    if (noTransportBanner) {
+      noTransportBanner.textContent = window.location.protocol === "file:"
+        ? "This page does not operate when the browser opens it as a file. " +
+          "Start a web server in the directory of the page, then open the address of that server."
+        : "The control scripts of this page did not load. Load the page again.";
+      noTransportBanner.style.display = names.length === 0 ? "block" : "none";
+    }
+    if (names.length === 0) {
+      if (serverConnection) serverConnection.style.display = "none";
+      if (bluetoothConnection) bluetoothConnection.style.display = "none";
+      return;
+    }
+
     // Pick mode: prefer saved choice if that transport exists,
     // otherwise prefer "server" (CLI context), fall back to whatever registered.
     var mode;
@@ -387,10 +403,8 @@
       mode = saved;
     } else if (transports["server"]) {
       mode = "server";
-    } else if (names.length > 0) {
-      mode = names[0];
     } else {
-      mode = "server"; // nothing registered yet, show server panel as default
+      mode = names[0];
     }
 
     switchMode(mode);
