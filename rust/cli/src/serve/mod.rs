@@ -70,8 +70,24 @@ impl SiteFile {
 /// Writes the embedded UI files needed for standalone Web Bluetooth operation
 /// (no server required), the documentation pages, and a service worker. The
 /// output can be hosted on any static file server.
+///
+/// A build that does not have one of the UI files gives an error, and the
+/// export then writes no file.
 pub fn export(output: &Path) -> anyhow::Result<()> {
-    let mut site = site_files()?;
+    export_files(output, embedded)
+}
+
+/// A file of the web UI from the files that the build embeds.
+fn embedded(file: &str) -> Option<Cow<'static, [u8]>> {
+    embed::StaticFiles::get(file).map(|content| content.data)
+}
+
+/// Export the site with the files of the web UI that `ui_file` gives.
+fn export_files(
+    output: &Path,
+    ui_file: impl Fn(&str) -> Option<Cow<'static, [u8]>>,
+) -> anyhow::Result<()> {
+    let mut site = site_files(ui_file)?;
     let worker = service_worker(&site);
     site.push(SiteFile::new("sw.js", worker.into_bytes(), false));
 
@@ -90,7 +106,9 @@ pub fn export(output: &Path) -> anyhow::Result<()> {
 }
 
 /// The files of the exported site, but not its service worker.
-fn site_files() -> anyhow::Result<Vec<SiteFile>> {
+fn site_files(
+    ui_file: impl Fn(&str) -> Option<Cow<'static, [u8]>>,
+) -> anyhow::Result<Vec<SiteFile>> {
     // The embedded files that the app page loads in standalone Web Bluetooth mode
     const APP_FILES: [&str; 10] = [
         "style.css",
@@ -110,9 +128,9 @@ fn site_files() -> anyhow::Result<Vec<SiteFile>> {
     let mut site = Vec::new();
 
     // index.html, without the server-only app.js script tag
-    let index_raw = embed::StaticFiles::get("index.html")
+    let index_raw = ui_file("index.html")
         .ok_or_else(|| anyhow::anyhow!("index.html not found in embedded files"))?;
-    let index_html = String::from_utf8_lossy(index_raw.data.as_ref())
+    let index_html = String::from_utf8_lossy(index_raw.as_ref())
         .lines()
         .filter(|line| !line.contains("<!-- server-only -->"))
         .collect::<Vec<_>>()
@@ -120,16 +138,21 @@ fn site_files() -> anyhow::Result<Vec<SiteFile>> {
     let index_html = index_html.replace("<html lang=\"en\">", "<html lang=\"en\" data-export>");
     site.push(SiteFile::new("index.html", index_html.into_bytes(), true));
 
+    let mut absent = Vec::new();
     for (files, app) in [(&APP_FILES[..], true), (&OTHER_FILES[..], false)] {
         for file in files {
-            match embed::StaticFiles::get(file) {
-                Some(content) => site.push(SiteFile::new(file, content.data, app)),
-                None => eprintln!(
-                    "  warning: {} not found in embedded files (run `make wasm-embed` first)",
-                    file
-                ),
+            match ui_file(file) {
+                Some(data) => site.push(SiteFile::new(file, data, app)),
+                None => absent.push(*file),
             }
         }
+    }
+    // A site with a file absent does not operate, so it is not a result
+    if !absent.is_empty() {
+        anyhow::bail!(
+            "{} not found in embedded files. Run `make wasm-embed`, then build again.",
+            absent.join(", ")
+        );
     }
 
     // Documentation pages from embedded Markdown
@@ -188,12 +211,18 @@ mod tests {
     struct Site(PathBuf);
 
     impl Site {
-        fn export(test: &str) -> Self {
+        /// The place for the site of one test, with no file in it.
+        fn place(test: &str) -> Self {
             let name = format!("stealthtech-export-{}-{test}", std::process::id());
             let directory = std::env::temp_dir().join(name);
             let _ = std::fs::remove_dir_all(&directory);
-            export(&directory).unwrap();
             Self(directory)
+        }
+
+        fn export(test: &str) -> Self {
+            let site = Self::place(test);
+            export_files(&site.0, ui_file).unwrap();
+            site
         }
 
         fn text(&self, file: &str) -> String {
@@ -206,6 +235,37 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// The files of the web UI of this build. `make wasm-embed` makes the
+    /// WASM files, and a test build can be without them, so each WASM file
+    /// that the build does not have gets a stand-in.
+    fn ui_file(file: &str) -> Option<Cow<'static, [u8]>> {
+        let stand_in = || {
+            file.starts_with("pkg/")
+                .then(|| Cow::Borrowed(&b"stand-in"[..]))
+        };
+        embedded(file).or_else(stand_in)
+    }
+
+    #[test]
+    fn an_export_with_no_wasm_files_fails_and_writes_no_file() {
+        let site = Site::place("no-wasm");
+
+        let result = export_files(&site.0, |file| {
+            embedded(file).filter(|_| !file.starts_with("pkg/"))
+        });
+
+        assert!(result.is_err(), "the site cannot operate with no WASM file");
+        let error = result.unwrap_err().to_string();
+        for file in [
+            "pkg/libstealthtech_wasm.js",
+            "pkg/libstealthtech_wasm_bg.wasm",
+        ] {
+            assert!(error.contains(file), "{error}");
+        }
+        assert!(error.contains("make wasm-embed"), "{error}");
+        assert!(!site.0.exists());
     }
 
     /// The `href` of each stylesheet that a page links.

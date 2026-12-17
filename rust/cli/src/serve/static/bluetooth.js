@@ -75,6 +75,40 @@ let lastStoredFirmware = null;
 let lastStoredSubwoofer = null;
 let _intentionalDisconnect = false;
 
+// The user asks for a link with a connect request and ends it with a
+// disconnect request. A mode switch away from this transport is a disconnect
+// request. An unexpected loss of the link starts a connect request for the
+// automatic reconnect. Each request has a new number, and the connection work
+// of an earlier request stops when it sees a different number.
+let linkRequest = 0;
+// True from a connect request until a disconnect request or the failure of
+// the connection work.
+let linkWanted = false;
+// True while the attempts of an automatic reconnect are in progress.
+let reconnecting = false;
+let reconnectTimer = null;
+
+function newLinkRequest(wanted) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    reconnecting = false;
+    linkWanted = wanted;
+    linkRequest += 1;
+    return linkRequest;
+}
+
+// Connection work calls this function when it has a result. True means that
+// a later request replaced the request of the work, so the work must stop.
+// A link that the work opened stays only for a later connect request.
+function replaced(request) {
+    if (request === linkRequest) return false;
+    if (!linkWanted && bleDevice && bleDevice.gatt && bleDevice.gatt.connected) {
+        _intentionalDisconnect = true;
+        bleDevice.gatt.disconnect();
+    }
+    return true;
+}
+
 // ---------- Browser compat gate ----------
 
 function checkBrowserCompat() {
@@ -250,6 +284,7 @@ function setCardDisconnected() {
 // ---------- Connect ----------
 
 async function connect() {
+    const request = newLinkRequest(true);
     try {
         statusDot.className = "status-dot connecting";
         statusText.textContent = "Connecting...";
@@ -280,9 +315,12 @@ async function connect() {
         bleDevice.addEventListener("gattserverdisconnected", onDisconnect);
 
         await setupGatt();
+        if (replaced(request)) return;
         onConnected();
         await requestInitialState();
     } catch (e) {
+        if (replaced(request)) return;
+        linkWanted = false;
         if (e.name === "NotFoundError") {
             setStatusDisconnected();
             setCardDisconnected();
@@ -314,15 +352,19 @@ async function reconnect() {
         }
     }
 
+    const request = newLinkRequest(true);
     try {
         statusDot.className = "status-dot connecting";
         statusText.textContent = "Reconnecting...";
         setCardConnecting("Reconnecting to " + (bleDevice.name || "device") + "...");
 
         await setupGatt();
+        if (replaced(request)) return;
         onConnected();
         await requestInitialState();
     } catch (e) {
+        if (replaced(request)) return;
+        linkWanted = false;
         ST.showError("Reconnect failed: " + e.message);
         setStatusDisconnected();
         setCardDisconnected();
@@ -359,15 +401,23 @@ function onDisconnect() {
         return;
     }
 
+    // A link that drops during an attempt of the automatic reconnect is a
+    // failure of that attempt. The reconnect then makes its next attempt.
+    if (reconnecting) return;
+
     // Unexpected disconnect — auto-reconnect
     ST.addLogEntry("Connection lost, reconnecting...");
     setCardConnecting("Reconnecting...");
     statusDot.className = "status-dot connecting";
     statusText.textContent = "Reconnecting...";
-    autoReconnect(0);
+    autoReconnect(0, newLinkRequest(true));
 }
 
+// The disconnect request of the user or of a mode switch. It also stops
+// connection work that is in progress.
 async function disconnect() {
+    var wasConnected = bleConnected;
+    newLinkRequest(false);
     _intentionalDisconnect = true;
     if (bleDevice && bleDevice.gatt.connected) {
         bleDevice.gatt.disconnect();
@@ -383,7 +433,7 @@ async function disconnect() {
     }
     var saved = getLastBtDevice();
     if (saved) showSavedDevice(saved);
-    ST.addLogEntry("Disconnected from device");
+    ST.addLogEntry(wasConnected ? "Disconnected from device" : "Connection attempt stopped");
 }
 
 // ---------- Auto-reconnect on unexpected disconnect ----------
@@ -391,8 +441,11 @@ async function disconnect() {
 var MAX_AUTO_RECONNECT = 3;
 var AUTO_RECONNECT_DELAYS = [1500, 3000, 5000];
 
-function autoReconnect(attempt) {
+// Make attempt number `attempt` of the automatic reconnect of `request`.
+function autoReconnect(attempt, request) {
     if (attempt >= MAX_AUTO_RECONNECT) {
+        reconnecting = false;
+        linkWanted = false;
         if (ST.isActiveTransport("bluetooth")) {
             ST.updateUI({ connected: false });
         }
@@ -402,15 +455,20 @@ function autoReconnect(attempt) {
         return;
     }
 
+    reconnecting = true;
     var delay = AUTO_RECONNECT_DELAYS[attempt] || 5000;
-    setTimeout(async function () {
+    reconnectTimer = setTimeout(async function () {
+        reconnectTimer = null;
         try {
             await setupGatt();
+            if (replaced(request)) return;
+            reconnecting = false;
             onConnected();
             await requestInitialState();
         } catch (e) {
+            if (replaced(request)) return;
             ST.addLogEntry("Reconnect attempt " + (attempt + 1) + " failed");
-            autoReconnect(attempt + 1);
+            autoReconnect(attempt + 1, request);
         }
     }, delay);
 }
@@ -496,7 +554,10 @@ function btInit() {
 
 ST.registerTransport("bluetooth", {
     init: btInit,
-    isConnected: function () { return bleConnected; },
+    // The mode switch sends a disconnect request to a transport that gives
+    // true here. Connection work in progress counts, because it opens a link
+    // later.
+    isConnected: function () { return bleConnected || linkWanted; },
     disconnect: disconnect,
     send: send,
 });

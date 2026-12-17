@@ -110,10 +110,14 @@
         deviceList.innerHTML = "";
     }
 
+    // The end of a scan, or of a connect that gave no session. The card and
+    // the device panel are common to the two modes, so they change only while
+    // this mode is active.
     function setServerDisconnected() {
-        if (connectionPanel) connectionPanel.dataset.state = "disconnected";
         if (serverConnectingIndicator) serverConnectingIndicator.style.display = "none";
         if (serverConnectionControls) serverConnectionControls.style.display = "";
+        if (!ST.isActiveTransport("server")) return;
+        if (connectionPanel) connectionPanel.dataset.state = "disconnected";
         if (connectedDevice) connectedDevice.style.display = "none";
     }
 
@@ -198,9 +202,7 @@
             if (connected) return;
 
             // Restore controls and show results
-            if (serverConnectingIndicator) serverConnectingIndicator.style.display = "none";
-            if (serverConnectionControls) serverConnectionControls.style.display = "";
-            if (connectionPanel) connectionPanel.dataset.state = "disconnected";
+            setServerDisconnected();
 
             deviceList.innerHTML = "";
 
@@ -244,10 +246,14 @@
 
         try {
             var state = await apiPost("/api/connect", { address: address });
-            connected = !!state.connected;
-            if (ST.isActiveTransport("server")) {
-                ST.updateUI(state);
+            // The user selected the other mode during the connect. That mode
+            // needs the device, so the session of the server must not stay.
+            if (!ST.isActiveTransport("server")) {
+                if (state.connected) await disconnect();
+                return;
             }
+            connected = !!state.connected;
+            ST.updateUI(state);
             deviceList.innerHTML = "";
             if (state.connected) {
                 storage.set(LAST_DEVICE_KEY, JSON.stringify({
@@ -259,6 +265,8 @@
             }
             ST.addLogEntry("Connected to " + (state.name || address));
         } catch (e) {
+            // After a switch to the other mode, the card shows that mode
+            if (!ST.isActiveTransport("server")) return;
             ST.showError("Connection failed: " + e.message);
             setServerDisconnected();
             showReconnectOption();

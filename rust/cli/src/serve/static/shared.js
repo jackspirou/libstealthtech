@@ -344,10 +344,13 @@
 
       // Disconnect old transport (awaited so BLE lock is released)
       var oldTransport = transports[oldMode];
-      if (oldTransport && oldTransport.isConnected && oldTransport.isConnected()) {
-        await oldTransport.disconnect();
-        // The transport's disconnect may skip updateUI due to isActiveTransport
-        // guard (activeMode already changed). Ensure shared UI reflects disconnect.
+      if (oldTransport) {
+        if (oldTransport.isConnected && oldTransport.isConnected()) {
+          await oldTransport.disconnect();
+        }
+        // The card shows no state of the old transport. Its disconnect skips
+        // updateUI because of the isActiveTransport guard (activeMode changed
+        // already), and its scan or its connect can be in progress.
         updateUI({ connected: false });
       }
 
