@@ -432,3 +432,67 @@ None. After the round 2 fixes no material defect with an action is
 open. The fixes of round 2 have probe evidence, and no council member
 reviewed them. The one disagreement that stays (Sol 1) is a trade-off
 for the owner.
+
+After round 2: the profile click (9096277)
+------------------------------------------
+
+Found by inspection after round 2, in the class of R2-1. No council
+member reported it.
+
+R2-4 (minor, added by this work). Three conditions refuse the value of
+a report: a slider in use (`_dragging`), a slider with a pending write
+(`_pending`), and a profile transition (`applyingProfile`). The earlier
+fixes show the queued report before the first two. A click on a profile
+button set `applyingProfile` with no such step. Thus a report that
+waited for the next frame was lost for the sliders and, while
+`_defaultInitialized` was false, for `defaultProfile`. A later click
+that turned the profile off wrote `defaultProfile` to the device. The
+base code showed each report at once (`updateUI`, no frame queue), so
+this work added the defect.
+
+Probe /tmp/st-probe/race5.js (Chrome, a device object made by the
+probe, no real device). The volume write is `aa 03 02 01 <value>`.
+
+| Part | Sequence                                | 8cee791 (red)   | 9096277 (green) |
+|------|-----------------------------------------|-----------------|-----------------|
+| D    | "Probe" made at volume 18 and active.   | write 0x12 (18) | write 0x1e (30) |
+|      | Report 30. Click "Probe" (off) before   | slider 18       | slider 30       |
+|      | the next frame.                         |                 |                 |
+| E    | New connection. Report 21. Report 25.   | write 0x15 (21) | write 0x19 (25) |
+|      | Click "Probe" (on) before the next      | slider 21       | slider 25       |
+|      | frame. Later, click "Probe" (off).      |                 |                 |
+
+Fix: the click handler of a profile button calls `showQueuedValues()`
+first (3 lines in shared.js). The two sites that set `applyingProfile`
+are both below this handler.
+
+Test: no suite test added, changed, or deleted. The page scripts have
+no test seam in the repository. The red and green results above are
+the proof.
+
+| Check              | Result at 9096277                                 |
+|--------------------|---------------------------------------------------|
+| `make wasm-embed`  | exit 0                                            |
+| `make ci`          | exit 0. 104 tests passed, 0 failed: protocol 63,  |
+|                    | wasm 29, cli 9, core unit 1, core doc-tests 2     |
+| `make release`     | exit 0                                            |
+| Probes race,       | Each result is equal to its round 2 result        |
+| race2, race3,      |                                                   |
+| race4              |                                                   |
+| Browser check      | Server page and exported site: each result is     |
+| (ef9.1.txt)        | equal to its round 2 result, no page error        |
+
+`actionlint` did not run again: no workflow file changed after 8cee791.
+
+Sizes at 9096277, raw / gzip in bytes: release binary 4,583,312;
+shared.js 65,890 / 15,563; app page (6 files) 202,850 / 53,092; export
+(18 files) 310,802 / 90,889. Against the baseline the app page is
+131,374 B smaller raw (-39.3%) and 55,440 B smaller with gzip (-51.1%).
+shared.js has 1,971 lines.
+
+Behavior change: a click on a profile button shows a queued report
+first.
+
+Review coverage: this commit has probe evidence only. No council
+member reviewed it. No round 3: the change is one call of an existing
+function in one handler.
