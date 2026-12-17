@@ -1,15 +1,10 @@
 //! Documentation page generation from embedded Markdown files.
 //!
-//! Embeds the `docs/` directory at compile time and converts each Markdown
-//! file to a styled HTML page during `stealthtech export`.
+//! Embeds the Markdown file of each documentation page at compile time and
+//! converts it to a styled HTML page during `stealthtech export`. No other
+//! file of the `docs/` directory is in the binary.
 
 use pulldown_cmark::{Options, Parser, html};
-use rust_embed::Embed;
-
-/// Embedded documentation Markdown files from the repository root `docs/` directory.
-#[derive(Embed)]
-#[folder = "../../docs/"]
-struct DocFiles;
 
 /// The file name of the stylesheet of the documentation pages, in the
 /// directory of the pages.
@@ -21,11 +16,13 @@ pub const STYLESHEET_FILE: &str = "docs.css";
 /// the variables, the theme, and the header.
 pub const STYLESHEET: &str = include_str!("docs.css");
 
-/// Metadata for a single documentation page.
+/// Metadata and Markdown text for a single documentation page.
 struct DocMeta {
     slug: &'static str,
     title: &'static str,
     description: &'static str,
+    /// The text of `docs/<slug>.md`.
+    markdown: &'static str,
 }
 
 /// Ordered registry of all documentation pages.
@@ -34,26 +31,31 @@ const DOC_PAGES: &[DocMeta] = &[
         slug: "protocol-mapping",
         title: "Protocol Mapping",
         description: "Complete BLE protocol specification — packet formats, command encoding tables, and notification protocol.",
+        markdown: include_str!("../../../../docs/protocol-mapping.md"),
     },
     DocMeta {
         slug: "architecture",
         title: "Architecture",
         description: "Crate dependency graph, BLE state machine, GATT discovery flow, and characteristic map.",
+        markdown: include_str!("../../../../docs/architecture.md"),
     },
     DocMeta {
         slug: "reverse-engineering",
         title: "Reverse Engineering Guide",
         description: "RE methodology, GATT enumeration, traffic capture, tools, and security considerations.",
+        markdown: include_str!("../../../../docs/reverse-engineering.md"),
     },
     DocMeta {
         slug: "firmware-analysis",
         title: "Firmware Analysis",
         description: "MCU binary string analysis, AT command discovery, and hardware architecture from firmware.",
+        markdown: include_str!("../../../../docs/firmware-analysis.md"),
     },
     DocMeta {
         slug: "hardware-teardown",
         title: "Hardware Teardown",
         description: "FCC filings, patents, component supply chain, and WiSA wireless architecture.",
+        markdown: include_str!("../../../../docs/hardware-teardown.md"),
     },
 ];
 
@@ -150,23 +152,14 @@ fn doc_page_html(slug: &str, title: &str, description: &str, body: &str) -> Stri
 ///
 /// Returns a list of `(filename, html_content)` pairs ready to write to disk.
 pub fn render_all() -> Vec<(String, String)> {
-    let mut pages = Vec::new();
-    for meta in DOC_PAGES {
-        let md_filename = format!("{}.md", meta.slug);
-        let Some(file) = DocFiles::get(&md_filename) else {
-            eprintln!(
-                "  warning: docs/{} not found in embedded files",
-                md_filename
-            );
-            continue;
-        };
-        let markdown = String::from_utf8_lossy(&file.data);
-        let body = markdown_to_html(&markdown);
-        let body = rewrite_doc_links(&body);
-        let html = doc_page_html(meta.slug, meta.title, meta.description, &body);
-        pages.push((format!("{}.html", meta.slug), html));
-    }
-    pages
+    DOC_PAGES
+        .iter()
+        .map(|meta| {
+            let body = rewrite_doc_links(&markdown_to_html(meta.markdown));
+            let html = doc_page_html(meta.slug, meta.title, meta.description, &body);
+            (format!("{}.html", meta.slug), html)
+        })
+        .collect()
 }
 
 /// Generate the documentation index page.
