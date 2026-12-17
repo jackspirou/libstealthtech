@@ -1102,11 +1102,11 @@
 
   <section id="current-resume-state">
     <h2>Current resume state</h2>
-    <p>Updated: 2026-12-17T17:12Z.</p>
+    <p>Updated: 2026-12-17T17:17Z.</p>
     <table>
       <thead><tr><th>Field</th><th>Current state</th></tr></thead>
       <tbody>
-        <tr><td>Next action</td><td>EF12.1: <code>make wasm-embed</code>, <code>make ci</code>, the release build, <code>actionlint</code>, the 16 browser probes, the sizes. Then the <code>autoreview</code> gate and pull request 2.</td></tr>
+        <tr><td>Next action</td><td>Delete <code>docs/plans</code> in one commit. Then EF12.1 on that commit: <code>make wasm-embed</code>, <code>make ci</code>, the release build, <code>actionlint</code>, the 16 browser probes, the sizes, the <code>autoreview</code> gate, pull request 2 with a merge commit.</td></tr>
         <tr><td>In progress</td><td>EF12.1.</td></tr>
         <tr><td>Worktree</td><td><code>.worktrees/followup</code>, branch <code>followup-fixes</code>, head <code>a02f3bb</code> plus the plan commits. Not pushed.</td></tr>
         <tr><td>Verification</td><td><code>make ci</code> exit 0 with 109 tests on <code>02cda63</code>. The 16 browser probes last ran on the EF11.5 set; run them again on the final commit.</td></tr>
@@ -1938,6 +1938,8 @@ each result with the UNVERIFIED items and each open decision.</code></pre>
         <tr><td>2026-12-17T17:00Z</td><td>EF11.8</td><td>The decoder gives Unknown for the data of a characteristic that is not UpStream</td><td>Commit 9e61b69; 109 tests; proof/efficiency/ef11.8.txt</td></tr>
         <tr><td>2026-12-17T17:12Z</td><td>EF11.9</td><td>Six small items of the reviews: three fixed, three with a recorded reason. Found and fixed: the Kotlin bindings did not generate.</td><td><code>proof/efficiency/ef11.9.txt</code></td></tr>
         <tr><td>2026-12-17T17:12Z</td><td>EF11.10</td><td>The three decisions of the user are recorded as open. No answer came.</td><td>Ledger row EF11.10</td></tr>
+        <tr><td>2026-12-17T17:17Z</td><td>EF11.9</td><td>Two more probes of the page message: a slow first load and a browser with no Web Bluetooth. The message did not show in the two cases. No code change.</td><td><code>proof/efficiency/ef11.9.txt</code>, item 2</td></tr>
+        <tr><td>2026-12-17T17:17Z</td><td>EF12.2</td><td>Decision: the commit that deletes this plan is the last commit of pull request 2, not a third pull request. A third pull request costs one more merge and deploy run for a change of documentation only. The description of pull request 2 then holds the EF12.1 evidence, and this commit is the last one that has the plan and its proof files.</td><td>Commit message of the deletion</td></tr>
       </tbody>
     </table>
   </section>

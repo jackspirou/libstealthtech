@@ -43,6 +43,16 @@ settings file that the build does not read.
      exported site with no pkg/         message "The control scripts of this page did not
      on a web server                    load. Load the page again."; no panel
      page of the server                 mode tabs, the server panel, no message, 0 page errors
+   Two more probes of the message, exported site on a web server. A record of each style
+   change of the message element started before the page scripts.
+     slow first load ("Slow 3G",        the module came at 8,622 ms and DOMContentLoaded at
+     no cache, no worker)               8,625 ms; the message did not come into view at any
+                                        time; the Bluetooth panel; 0 page errors
+     no `navigator.bluetooth`           only the browser message "Web Bluetooth is not
+                                        available"; no message of item 2; the connect button
+                                        is disabled; 0 page errors
+   Reason: a module script runs before DOMContentLoaded, and bluetooth.js registers its
+   transport also in a browser with no Web Bluetooth.
    No change: the Docs link of the app page stays `/docs/`. As a file it points to
    file:///docs/. The app page does not operate as a file and now says so. A relative link
    opens a directory list as a file, not the index page.
