@@ -638,6 +638,8 @@
 
   // A control handler calls this before it shows the change of the user, so
   // a report that came before the change cannot replace it in the next frame.
+  // Code that reads the shown values calls it first, so that it reads the
+  // values of the last report.
   function showQueuedValues() {
     var view = queuedView;
     queuedView = null;
@@ -720,6 +722,8 @@
 
     // Track drag state so updateUI won't overwrite mid-drag
     slider.el.addEventListener("pointerdown", function () {
+      // Before `_dragging`, which refuses the value of a report
+      showQueuedValues();
       slider._dragging = true;
       slider._committed = parseInt(slider.el.value, 10);
     });
@@ -1207,6 +1211,8 @@
   }
 
   function buildProfileFromSliders() {
+    // A profile has the values of each report that came before it
+    showQueuedValues();
     var activeModeBtn = activeButton(modeButtons);
     var activeInputBtn = activeButton(inputButtons);
     return {
