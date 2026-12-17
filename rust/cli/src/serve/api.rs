@@ -434,7 +434,9 @@ async fn connect_device(
     State(state): State<AppState>,
     Json(payload): Json<ConnectRequest>,
 ) -> impl IntoResponse {
-    // One connect or disconnect sequence at a time.
+    // One connect or disconnect sequence at a time. A disconnect or a second
+    // connect waits for this sequence, which includes the search of at most
+    // `CONNECT_SEARCH_LIMIT`.
     let mut session = state.session().await;
 
     if let Some(device) = session.device()

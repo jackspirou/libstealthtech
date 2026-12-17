@@ -257,4 +257,15 @@ mod tests {
 
         assert_eq!(first.text("sw.js"), second.text("sw.js"));
     }
+
+    /// A browser finds a new deployment only by a change of `sw.js`. An
+    /// export cannot change an embedded file, so this test builds the worker
+    /// from its own files.
+    #[test]
+    fn a_changed_app_file_gives_a_different_service_worker() {
+        let worker =
+            |page: &'static [u8]| service_worker(&[SiteFile::new("index.html", page, true)]);
+
+        assert_ne!(worker(b"<p>one</p>"), worker(b"<p>two</p>"));
+    }
 }

@@ -13,6 +13,11 @@ self.addEventListener("install", (event) => {
     // `no-cache` asks the server about each file, also when the HTTP cache has
     // it. Thus the cache of a build has no file of an older build, and a file
     // that the page loaded a moment ago does not come a second time.
+    //
+    // `skipWaiting` gives a new build to the next load, with no wait for the
+    // close of each open page. This is safe only while the app page requests
+    // all its files when it loads: an open page of the older build that
+    // requests a file later gets the file of the new build.
     const requests = APP_FILES.map((file) => new Request(file, { cache: "no-cache" }));
     event.waitUntil(
         caches
