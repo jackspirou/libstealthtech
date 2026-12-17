@@ -1,0 +1,34 @@
+EF11.8: the decoder and the characteristic of the data
+
+Commit: 9e61b69.
+
+Decision: the decoder must refuse data of a characteristic that is not UpStream.
+  docs/protocol-mapping.md: "Notifications arrive on the UpStream characteristic (0001)."
+  The status and version formats are formats of that characteristic only.
+  Callers of `Response::decode`:
+    rust/wasm/src/lib.rs, `apply_notification`        gives CHAR_UPSTREAM each time
+    rust/cli/src/serve/api.rs, `apply_notification`   gives the UUID of the notification.
+                                                      The server subscribes to UpStream only.
+    rust/core/src/device/mod.rs,                      gives the UUID of the notification.
+      `monitor_notifications`                         It subscribes to each characteristic
+                                                      that can notify (`sniff`).
+  Thus the reason "each caller gives UpStream data" is not true for the monitor. Before
+  the change, data of a different characteristic whose last two bytes had the form of a
+  status code was printed as that status, for example "Volume: 18/36", and the bytes and
+  the UUID were not printed.
+Change: `Response::decode` gives `Response::Unknown`, with the UUID and the bytes, when
+the characteristic is not UpStream. The protocol bytes did not change. `sniff` and
+`monitor_notifications` keep each notifiable characteristic.
+
+Suite test: commands::tests::decode_gives_unknown_for_the_data_of_a_different_characteristic
+  It gives the decoder a valid status and a valid version with the UUID of EqControl.
+  red   (before the guard): cargo test -p libstealthtech-protocol decode_gives_unknown
+        panicked at rust/protocol/src/commands.rs:1085:9
+        left: Volume(18)
+        right: Unknown { characteristic_uuid: 65786365-6c70-6f69-6e74-2e636f6d0003,
+               data: [204, 5, 170, 0, 1, 18] }. 0 passed; 1 failed.
+  green (9e61b69): 64 passed; 0 failed in the protocol crate.
+make ci exit 0 on 9e61b69: 64 + 29 + 13 + 2 + 1 = 109 tests passed.
+
+UNVERIFIED: no notification of a different characteristic was seen from a real device.
+It is not known if the device sends one.

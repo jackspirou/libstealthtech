@@ -1102,13 +1102,13 @@
 
   <section id="current-resume-state">
     <h2>Current resume state</h2>
-    <p>Updated: 2026-12-17T16:56Z.</p>
+    <p>Updated: 2026-12-17T17:00Z.</p>
     <table>
       <thead><tr><th>Field</th><th>Current state</th></tr></thead>
       <tbody>
-        <tr><td>Next action</td><td>EF11.8: <code>Response::decode</code> gets the characteristic of the data. Add the guard and a suite test: valid status bytes with a different characteristic give <code>Unknown</code>.</td></tr>
-        <tr><td>In progress</td><td>EF11.8</td></tr>
-        <tr><td>Worktree</td><td><code>.worktrees/followup</code>, branch <code>followup-fixes</code>, created from 4a30ea3, not pushed. Head 3b8a7b3 plus plan commits.</td></tr>
+        <tr><td>Next action</td><td>EF11.9: the ownership reason of <code>style.css</code>, the export page as a file, the page with no <code>pkg/</code> directory, the release cache, the protocol tests that overlap, the uniffi bindings.</td></tr>
+        <tr><td>In progress</td><td>EF11.9</td></tr>
+        <tr><td>Worktree</td><td><code>.worktrees/followup</code>, branch <code>followup-fixes</code>, created from 4a30ea3, not pushed. Head 9e61b69 plus plan commits.</td></tr>
         <tr><td>Verification</td><td>At 4a30ea3: CI run 50079962872 green (check, release build, deploy). Live site checked in Chrome with a device object made by the probe. No hardware connection: each path with a connected device is UNVERIFIED. The release workflow did not run: UNVERIFIED.</td></tr>
         <tr><td>Running processes</td><td>None.</td></tr>
         <tr><td>Required reads</td><td>The task block of the next task. <a href="#invariants">Invariants</a>.</td></tr>
@@ -1318,8 +1318,8 @@
         <tr id="EF11.5" data-status="done"><td>EF11.5</td><td>Page: slider press with no move, the double "Connection failed:" text, the Bluetooth log with no transport check, the collapse write, the promises of the retire worker.</td><td><code>done</code></td><td>2026-12-17, commits e0dffa9, 61333de, 2ff4d48, 7bb0fd1, 59f9ad5, ee6dfd7. Probes with a red result before and a green result after: slider (a report of 25 was refused, now 25), Bluetooth log (1 line, now 0), refused storage (6 or 7 page errors and no page script, now 0 errors and a page that works). One more defect found and fixed: no connection panel after a mode tab click. Retire worker: regression probe green, no red possible. Connect error text: no probe possible, <code>UNVERIFIED</code> with a device. 16 of 16 regression outputs equal. 106 tests. <code>proof/efficiency/ef11.5.txt</code></td></tr>
         <tr id="EF11.6" data-status="done"><td>EF11.6</td><td>Server page: the "Docs" link gives 404.</td><td><code>done</code></td><td>2026-12-17, commit 4133219. Cause: only the export made the documentation pages. The server now gives them at the paths of the exported site. Suite test <code>the_server_gives_the_documentation_that_its_page_links</code>: red on a stub (404, not 200), green after. Probes: each <code>/docs/</code> path 404 before and 200 after; a click on the link in Chrome opens the index with its two stylesheets; the exported site and the live site give 200. 107 tests. <code>proof/efficiency/ef11.6.txt</code></td></tr>
         <tr id="EF11.7" data-status="done"><td>EF11.7</td><td>Scan: the 5 s window, a cached device on Linux, <code>--address</code> before the name is known.</td><td><code>done</code></td><td>2026-12-17, commit 3b8a7b3. One search limit of 20 s (<code>SEARCH_LIMIT</code>) for the CLI (was 5 s), the bridge (was 10 s), and the server. Suite test <code>a_search_with_no_scan_timeout_has_the_limit_that_found_the_measured_device</code>: red (5 s, not 20 s), green after. The list scan of the CLI and the server continues after 5 s when it found no device: read-only scans found the device in 8 of 8 runs (the earlier build: 5 of 8). Linux kept device and <code>--address</code> name: no change, reasons recorded. <code>UNVERIFIED</code> on Linux and for the connect step. 108 tests. <code>proof/efficiency/ef11.7.txt</code></td></tr>
-        <tr id="EF11.8" data-status="in_progress"><td>EF11.8</td><td>Protocol: <code>Response::decode</code> does not check the characteristic.</td><td><code>in_progress</code></td><td></td></tr>
-        <tr id="EF11.9" data-status="todo"><td>EF11.9</td><td>Small items: ownership reason of <code>style.css</code>, export help text on <code>file://</code>, the page with no <code>pkg/</code>, the cache of the release WASM job, the protocol tests that overlap, the uniffi bindings check.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF11.8" data-status="done"><td>EF11.8</td><td>Protocol: <code>Response::decode</code> does not check the characteristic.</td><td><code>done</code></td><td>2026-12-17, commit 9e61b69. Decision: the decoder refuses data of a characteristic that is not UpStream, because <code>monitor_notifications</code> gives it each notification. Suite test <code>decode_gives_unknown_for_the_data_of_a_different_characteristic</code>: red (<code>Volume(18)</code>, not <code>Unknown</code>), green after. 109 tests. <code>proof/efficiency/ef11.8.txt</code></td></tr>
+        <tr id="EF11.9" data-status="in_progress"><td>EF11.9</td><td>Small items: ownership reason of <code>style.css</code>, export help text on <code>file://</code>, the page with no <code>pkg/</code>, the cache of the release WASM job, the protocol tests that overlap, the uniffi bindings check.</td><td><code>in_progress</code></td><td></td></tr>
         <tr id="EF11.10" data-status="todo"><td>EF11.10</td><td>Decisions of the user: hardware check, worker update, a run of the release workflow.</td><td><code>todo</code></td><td></td></tr>
         <tr id="EF12.1" data-status="todo"><td>EF12.1</td><td>Final checks, <code>autoreview</code> gate, pull request 2, merge, check of the deploy.</td><td><code>todo</code></td><td></td></tr>
         <tr id="EF12.2" data-status="todo"><td>EF12.2</td><td>Cleanup after pull request 2 merges: delete this plan, its proof root, and its index entry.</td><td><code>todo</code></td><td></td></tr>
@@ -1935,6 +1935,7 @@ each result with the UNVERIFIED items and each open decision.</code></pre>
         <tr><td>2026-12-17T16:39Z</td><td>EF11.5</td><td>Page fixes from the reviews, a storage owner, and the mode switch panel</td><td>Commits e0dffa9 to ee6dfd7; 106 tests; proof/efficiency/ef11.5.txt</td></tr>
         <tr><td>2026-12-17T16:46Z</td><td>EF11.6</td><td>The server gives the documentation pages below <code>/docs/</code></td><td>Commit 4133219; 107 tests; proof/efficiency/ef11.6.txt</td></tr>
         <tr><td>2026-12-17T16:56Z</td><td>EF11.7</td><td>One measured search limit; a list scan that continues when it found no device. The task line had the 5 s count inverted: corrected to present in 3 of 5</td><td>Commit 3b8a7b3; 108 tests; proof/efficiency/ef11.7.txt</td></tr>
+        <tr><td>2026-12-17T17:00Z</td><td>EF11.8</td><td>The decoder gives Unknown for the data of a characteristic that is not UpStream</td><td>Commit 9e61b69; 109 tests; proof/efficiency/ef11.8.txt</td></tr>
       </tbody>
     </table>
   </section>
