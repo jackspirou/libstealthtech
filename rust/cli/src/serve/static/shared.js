@@ -372,7 +372,7 @@
 
   // The controls work only with a connected device. In standby, only the
   // power button works. Until the device reports its power state, the
-  // controls show as enabled, but their handlers wait for the report.
+  // controls show as enabled, but their handlers ignore each action.
   function controlsEnabled() {
     return deviceConnected === true && devicePoweredOn !== false;
   }
@@ -636,6 +636,8 @@
   // The values of the notifications that wait for the next frame
   var queuedView = null;
 
+  // A control handler calls this before it shows the change of the user, so
+  // a report that came before the change cannot replace it in the next frame.
   function showQueuedValues() {
     var view = queuedView;
     queuedView = null;
@@ -743,6 +745,8 @@
       if (!t || !t.send) return;
 
       slider._pending = true;
+      // After `_pending`, which keeps the value that the user set
+      showQueuedValues();
       t.send(key, value)
         .then(function (state) {
           slider._committed = value;
@@ -768,6 +772,7 @@
   Object.keys(toggles).forEach(function (key) {
     var toggle = toggles[key];
     toggle.el.addEventListener("click", function () {
+      showQueuedValues();
       if (key !== "power" && !devicePoweredOn) return;
       var currentValue = toggle.el.classList.contains("active");
       var newValue = !currentValue;
@@ -797,6 +802,7 @@
 
   inputButtons.forEach(function (btn) {
     btn.addEventListener("click", function () {
+      showQueuedValues();
       if (!devicePoweredOn) return;
       var input = btn.dataset.input;
       var prevActive = activeButton(inputButtons);
@@ -825,6 +831,7 @@
 
   modeButtons.forEach(function (btn) {
     btn.addEventListener("click", function () {
+      showQueuedValues();
       if (!devicePoweredOn) return;
       var wasActive = btn.classList.contains("active");
       var mode = wasActive ? "manual" : btn.dataset.mode;
@@ -857,6 +864,7 @@
 
   shapeButtons.forEach(function (btn) {
     btn.addEventListener("click", function () {
+      showQueuedValues();
       if (!devicePoweredOn) return;
       var shape = btn.dataset.shape;
       var prevActive = activeButton(shapeButtons);
@@ -1034,8 +1042,8 @@
   function saveProfilesToStorage(profiles) {
     var text = JSON.stringify(profiles);
     if (text === profilesText) return;
-    profilesText = text;
     localStorage.setItem(PROFILES_KEY, text);
+    profilesText = text;
   }
 
   var _popoverOutsideClick = null;
