@@ -123,7 +123,6 @@ pub async fn run(command: SniffCommands, scan_timeout: u64) -> anyhow::Result<()
                         || c.properties
                             .contains(btleplug::api::CharPropFlags::INDICATE)
                 })
-                .cloned()
                 .collect();
 
             println!(
@@ -208,7 +207,6 @@ pub async fn run(command: SniffCommands, scan_timeout: u64) -> anyhow::Result<()
             let readable: Vec<_> = chars
                 .iter()
                 .filter(|c| c.properties.contains(btleplug::api::CharPropFlags::READ))
-                .cloned()
                 .collect();
 
             println!("Reading {} readable characteristics...\n", readable.len());
@@ -220,12 +218,12 @@ pub async fn run(command: SniffCommands, scan_timeout: u64) -> anyhow::Result<()
                 match conn.read(char).await {
                     Ok(data) => {
                         let hex_str = hex::encode(&data);
-                        let utf8 = String::from_utf8(data.clone()).ok().filter(|s| {
+                        let utf8 = std::str::from_utf8(&data).ok().filter(|s| {
                             s.chars()
                                 .all(|c| c.is_ascii_graphic() || c.is_ascii_whitespace())
                         });
 
-                        let display = if let Some(ref s) = utf8 {
+                        let display = if let Some(s) = utf8 {
                             format!("{} (\"{}\")", hex_str, s)
                         } else {
                             hex_str
@@ -268,11 +266,10 @@ pub async fn run(command: SniffCommands, scan_timeout: u64) -> anyhow::Result<()
             let char = chars
                 .iter()
                 .find(|c| c.uuid == target_uuid)
-                .ok_or_else(|| anyhow::anyhow!("Characteristic {} not found", uuid))?
-                .clone();
+                .ok_or_else(|| anyhow::anyhow!("Characteristic {} not found", uuid))?;
 
             println!("Writing {} bytes to {}...", raw_data.len(), uuid);
-            conn.write(&char, &raw_data, btleplug::api::WriteType::WithoutResponse)
+            conn.write(char, &raw_data, btleplug::api::WriteType::WithoutResponse)
                 .await?;
             println!("✓ Write successful");
 
@@ -314,11 +311,9 @@ async fn connect_to_device(
         device.address
     );
 
-    let name = device.name.clone();
-    let addr = device.address.clone();
     let mut conn = Connection::new(device.peripheral, ConnectionConfig::default());
     conn.connect().await?;
 
     println!("✓ Connected\n");
-    Ok((conn, name, addr))
+    Ok((conn, device.name, device.address))
 }

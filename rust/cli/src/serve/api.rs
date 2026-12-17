@@ -499,8 +499,8 @@ async fn set_volume(
     State(state): State<AppState>,
     Json(payload): Json<ValueU8Request>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_volume(payload.value).await })
+    with_device(&state, async |device| {
+        device.set_volume(payload.value).await
     })
     .await
 }
@@ -510,10 +510,7 @@ async fn set_bass(
     State(state): State<AppState>,
     Json(payload): Json<ValueU8Request>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_bass(payload.value).await })
-    })
-    .await
+    with_device(&state, async |device| device.set_bass(payload.value).await).await
 }
 
 /// POST /api/treble -- set treble level (0-20).
@@ -521,8 +518,8 @@ async fn set_treble(
     State(state): State<AppState>,
     Json(payload): Json<ValueU8Request>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_treble(payload.value).await })
+    with_device(&state, async |device| {
+        device.set_treble(payload.value).await
     })
     .await
 }
@@ -532,10 +529,7 @@ async fn set_mute(
     State(state): State<AppState>,
     Json(payload): Json<ValueBoolRequest>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_mute(payload.value).await })
-    })
-    .await
+    with_device(&state, async |device| device.set_mute(payload.value).await).await
 }
 
 /// POST /api/input -- set input source (hdmi/bluetooth/aux/optical).
@@ -543,24 +537,11 @@ async fn set_input(
     State(state): State<AppState>,
     Json(payload): Json<InputRequest>,
 ) -> impl IntoResponse {
-    let input = match payload.value.to_lowercase().as_str() {
-        "hdmi" | "hdmi_arc" | "hdmiarc" | "hdmi arc" => Input::HdmiArc,
-        "bluetooth" | "bt" => Input::Bluetooth,
-        "aux" | "auxiliary" => Input::Aux,
-        "optical" | "toslink" => Input::Optical,
-        other => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Unknown input: {}", other) })),
-            )
-                .into_response();
-        }
+    let Ok(input) = payload.value.parse::<Input>() else {
+        return unknown_name("input", &payload.value);
     };
 
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_input(input).await })
-    })
-    .await
+    with_device(&state, async |device| device.set_input(input).await).await
 }
 
 /// POST /api/mode -- set sound mode (movies/music/tv/news/manual).
@@ -568,25 +549,11 @@ async fn set_mode(
     State(state): State<AppState>,
     Json(payload): Json<ModeRequest>,
 ) -> impl IntoResponse {
-    let mode = match payload.value.to_lowercase().as_str() {
-        "movies" | "movie" => SoundMode::Movies,
-        "music" => SoundMode::Music,
-        "tv" | "television" => SoundMode::Tv,
-        "news" | "dialog" => SoundMode::News,
-        "manual" => SoundMode::Manual,
-        other => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Unknown mode: {}", other) })),
-            )
-                .into_response();
-        }
+    let Ok(mode) = payload.value.parse::<SoundMode>() else {
+        return unknown_name("mode", &payload.value);
     };
 
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_sound_mode(mode).await })
-    })
-    .await
+    with_device(&state, async |device| device.set_sound_mode(mode).await).await
 }
 
 /// POST /api/power -- power on or standby.
@@ -594,10 +561,7 @@ async fn set_power(
     State(state): State<AppState>,
     Json(payload): Json<ValueBoolRequest>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_power(payload.value).await })
-    })
-    .await
+    with_device(&state, async |device| device.set_power(payload.value).await).await
 }
 
 /// POST /api/quiet-couch -- toggle Quiet Couch Mode.
@@ -605,8 +569,8 @@ async fn set_quiet_couch(
     State(state): State<AppState>,
     Json(payload): Json<ValueBoolRequest>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_quiet_couch(payload.value).await })
+    with_device(&state, async |device| {
+        device.set_quiet_couch(payload.value).await
     })
     .await
 }
@@ -616,8 +580,8 @@ async fn set_center_volume(
     State(state): State<AppState>,
     Json(payload): Json<ValueU8Request>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_center_volume(payload.value).await })
+    with_device(&state, async |device| {
+        device.set_center_volume(payload.value).await
     })
     .await
 }
@@ -627,8 +591,8 @@ async fn set_rear_volume(
     State(state): State<AppState>,
     Json(payload): Json<ValueU8Request>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_rear_channel_volume(payload.value).await })
+    with_device(&state, async |device| {
+        device.set_rear_channel_volume(payload.value).await
     })
     .await
 }
@@ -638,8 +602,8 @@ async fn set_balance(
     State(state): State<AppState>,
     Json(payload): Json<ValueU8Request>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_balance(payload.value).await })
+    with_device(&state, async |device| {
+        device.set_balance(payload.value).await
     })
     .await
 }
@@ -649,24 +613,11 @@ async fn set_config_shape(
     State(state): State<AppState>,
     Json(payload): Json<ShapeRequest>,
 ) -> impl IntoResponse {
-    let shape = match payload.value.to_lowercase().as_str() {
-        "straight" => ConfigShape::Straight,
-        "lshape" | "l-shape" => ConfigShape::LShape,
-        "ushape" | "u-shape" => ConfigShape::UShape,
-        "pit" => ConfigShape::Pit,
-        other => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Unknown shape: {}", other) })),
-            )
-                .into_response();
-        }
+    let Ok(shape) = payload.value.parse::<ConfigShape>() else {
+        return unknown_name("shape", &payload.value);
     };
 
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_config_shape(shape).await })
-    })
-    .await
+    with_device(&state, async |device| device.set_config_shape(shape).await).await
 }
 
 /// POST /api/play-pause -- send play/pause media command.
@@ -674,8 +625,8 @@ async fn set_play_pause(
     State(state): State<AppState>,
     Json(payload): Json<ValueU8Request>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_play_pause(payload.value).await })
+    with_device(&state, async |device| {
+        device.set_play_pause(payload.value).await
     })
     .await
 }
@@ -685,15 +636,24 @@ async fn set_skip(
     State(state): State<AppState>,
     Json(payload): Json<ValueU8Request>,
 ) -> impl IntoResponse {
-    with_device(&state, |device| {
-        Box::pin(async move { device.set_skip(payload.value).await })
-    })
-    .await
+    with_device(&state, async |device| device.set_skip(payload.value).await).await
 }
 
 // ============================================================================
 // Helper
 // ============================================================================
+
+/// The 400 reply for a `value` that is not a name of an input, a mode, or a
+/// shape.
+fn unknown_name(kind: &str, value: &str) -> axum::response::Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(serde_json::json!({
+            "error": format!("Unknown {kind}: {}", value.to_lowercase())
+        })),
+    )
+        .into_response()
+}
 
 /// Take the device session, run an async operation, and return the updated state.
 ///
@@ -701,11 +661,7 @@ async fn set_skip(
 /// with the updated device state JSON on success.
 async fn with_device<F>(state: &AppState, op: F) -> axum::response::Response
 where
-    F: for<'a> FnOnce(
-        &'a mut StealthTechDevice,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + 'a>,
-    >,
+    F: AsyncFnOnce(&mut StealthTechDevice) -> anyhow::Result<()>,
 {
     let no_device = || {
         (
