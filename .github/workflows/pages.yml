@@ -14,6 +14,9 @@ concurrency:
 
 env:
   CARGO_INCREMENTAL: 0
+  # The same flags as the CI workflow. With different flags, cargo compiles
+  # each crate of the restored cache again.
+  RUSTFLAGS: "-D warnings"
 
 jobs:
   deploy:
@@ -30,8 +33,9 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
 
-      # The key matches the release job of the CI workflow, so this run starts
-      # from the cache that the last CI run on master saved.
+      # The key and the compiler flags match the release job of the CI
+      # workflow, so this run starts from the cache that the last CI run on
+      # master saved.
       - name: Cache cargo registry, build, and wasm-pack tools
         uses: actions/cache@v6
         with:
