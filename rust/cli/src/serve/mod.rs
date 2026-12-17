@@ -13,6 +13,8 @@ use std::borrow::Cow;
 use std::path::Path;
 
 use axum::Router;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use sha2::{Digest, Sha256};
 
 /// Start the web server on the given port.
@@ -25,13 +27,22 @@ pub async fn run(port: u16) -> anyhow::Result<()> {
     let app = Router::new()
         .nest("/api", api::routes())
         .route("/ws", axum::routing::get(ws::handler))
-        .fallback(embed::static_handler)
+        .fallback(site_handler)
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", port)).await?;
     println!("StealthTech web UI: http://localhost:{}", port);
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+/// Each path that is not a path of the API: a documentation page or an
+/// embedded file of the web UI.
+async fn site_handler(uri: Uri, headers: HeaderMap) -> Response {
+    match docs::response(uri.path()) {
+        Some(response) => response,
+        None => embed::static_handler(uri, headers).await.into_response(),
+    }
 }
 
 /// One file of the exported site.
@@ -169,6 +180,8 @@ fn service_worker(site: &[SiteFile]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::http::StatusCode;
+    use axum::http::header::{CONTENT_TYPE, LOCATION};
     use std::path::PathBuf;
 
     /// The exported site, in a directory that exists only during one test.
@@ -217,6 +230,50 @@ mod tests {
         }
         assert!(site.text("docs/docs.css").contains(".doc-content"));
         assert!(!site.text("style.css").contains(".doc-"));
+    }
+
+    async fn get(path: &str) -> Response {
+        site_handler(path.parse().unwrap(), HeaderMap::new()).await
+    }
+
+    async fn text(response: Response) -> String {
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        String::from_utf8(body.to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_server_gives_the_documentation_that_its_page_links() {
+        let page = text(get("/").await).await;
+        assert!(page.contains(r#"<a class="docs-link" href="/docs/""#));
+
+        let index = get("/docs/").await;
+        assert_eq!(index.status(), StatusCode::OK);
+        assert_eq!(index.headers()[CONTENT_TYPE], "text/html; charset=utf-8");
+        let index = text(index).await;
+        assert!(index.contains(r#"href="protocol-mapping.html""#));
+        assert_eq!(stylesheets(&index), ["../style.css", "docs.css"]);
+
+        let page = get("/docs/protocol-mapping.html").await;
+        assert_eq!(page.status(), StatusCode::OK);
+        assert_eq!(page.headers()[CONTENT_TYPE], "text/html; charset=utf-8");
+        assert!(text(page).await.contains("<title>Protocol Mapping"));
+
+        let stylesheet = get("/docs/docs.css").await;
+        assert_eq!(stylesheet.status(), StatusCode::OK);
+        assert_eq!(stylesheet.headers()[CONTENT_TYPE], "text/css");
+        assert!(text(stylesheet).await.contains(".doc-content"));
+
+        // A path with no page gives no page of the app in its place
+        for path in ["/docs/no-such-page.html", "/docs/no-such-page"] {
+            assert_eq!(get(path).await.status(), StatusCode::NOT_FOUND, "{path}");
+        }
+
+        // The links of the pages are relative, so the directory needs its `/`
+        let directory = get("/docs").await;
+        assert_eq!(directory.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(directory.headers()[LOCATION], "/docs/");
     }
 
     /// The files that the service worker of the site gets at its installation.
