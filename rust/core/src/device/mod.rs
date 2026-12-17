@@ -364,17 +364,9 @@ impl StealthTechDevice {
     ///
     /// Writes are sent **without response** as confirmed by the protocol.
     async fn send_command(&mut self, cmd: Command) -> anyhow::Result<()> {
-        let (uuid, data) = cmd.encode()?;
-        let chars = self.connection.characteristics();
-        let char = chars
-            .iter()
-            .find(|c| c.uuid == uuid)
-            .ok_or_else(|| anyhow::anyhow!("Characteristic {} not found on device", uuid))?
-            .clone();
-
+        let (uuid, packet) = cmd.encode_packet()?;
         self.connection
-            .write(&char, &data, WriteType::WithoutResponse)
-            .await?;
-        Ok(())
+            .write_to(uuid, &packet, WriteType::WithoutResponse)
+            .await
     }
 }
