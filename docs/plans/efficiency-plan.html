@@ -1102,12 +1102,12 @@
 
   <section id="current-resume-state">
     <h2>Current resume state</h2>
-    <p>Updated: 2026-12-17T09:10Z.</p>
+    <p>Updated: 2026-12-17T10:00Z.</p>
     <table>
       <thead><tr><th>Field</th><th>Current state</th></tr></thead>
       <tbody>
-        <tr><td>Next action</td><td>EF9.3: follow the <code>council</code> skill. Panel of decision D2: Sol 6.1 (<code>gpt-6.1-sol</code>, Codex), Opus 5.5 (Claude), Gemini Neon (<code>gemini-4-neon</code>, Antigravity), each at high effort, one identical read-only brief. Make no edit while a member reviews. Verify each finding, fix confirmed defects in scope, then run <code>make ci</code> and the EF9.1 checks again on the new commit. Record each member, each score, and the round count.</td></tr>
-        <tr><td>In progress</td><td>EF9.3 (council round 1).</td></tr>
+        <tr><td>Next action</td><td>EF9.3: run council round 2 on the committed HEAD with three new delegates (GPT-6.1 Sol, Claude Opus 5.5, Gemini Neon; high effort). Verify each finding. Record each score and the round count in the EF9.3 evidence cell and in <code>ef9.3.txt</code>.</td></tr>
+        <tr><td>In progress</td><td>EF9.3 (council). Round 1 is complete and its fixes are committed.</td></tr>
         <tr><td>Worktree</td><td><code>.worktrees/efficiency</code>, branch <code>efficiency-fixes</code>, work HEAD a458c80, clean.</td></tr>
         <tr><td>Verification</td><td><code>make ci</code> exit 0 at 0bce5cf: 99 passed, 0 failed. Node probe of the built WASM package: 32 of 32. No hardware connection: each path with a connected device is UNVERIFIED. No browser check of the page after EF4.2 yet.</td></tr>
         <tr><td>Running processes</td><td>None.</td></tr>
@@ -1291,7 +1291,7 @@
         <tr id="EF8.3" data-status="done"><td>EF8.3</td><td>Defect: server accepts requests from each origin.</td><td><code>done</code></td><td>2026-12-17. b28dda7. No file in the repository calls the API from a different origin. Probe: the baseline answers a preflight with <code>access-control-allow-origin: *</code>, and the new binary answers 405 with no such header. A same-origin <code>GET /api/state</code> returns 200. No suite test: the router needs a Bluetooth adapter, and the layer cannot return without a manifest change. The bind address is unchanged. <a href="proof/efficiency/ef8.3.txt">ef8.3.txt</a>.</td></tr>
         <tr id="EF9.1" data-status="done"><td>EF9.1</td><td>Final checks and measurements.</td><td><code>done</code></td><td>Tested commit <code>3691950</code>. <code>make wasm-embed</code>, <code>make ci</code> (103 tests; 88 at the baseline), <code>actionlint</code>, and <code>make release</code>: exit 0. Release binary 5,103,824 B to 4,583,312 B (-10.2%). App page (6 files) 334,224 B to 201,713 B raw and 108,532 B to 52,788 B gzip (-51.4%). WASM 176,899 B to 41,738 B. Browser probe on the exported site and on the server page with the new package and a device object made by the probe: the connect writes, 4 decoded notifications (2 at a byte offset), and 2 control writes have the bytes of the protocol tests; 0 page errors. Paths that need a connected device, the GitHub workflows, Linux and Windows builds: UNVERIFIED. Proof: <code>proof/efficiency/ef9.1.txt</code>.</td></tr>
         <tr id="EF9.2" data-status="done"><td>EF9.2</td><td>Review gate: <code>autoreview</code>.</td><td><code>done</code></td><td><code>autoreview --gate pre-pr --mode auto --base master</code> on <code>eb88341</code> (bundle base <code>fc74122</code>). Reviewer: Codex <code>gpt-6.3-astra</code>, thinking high, 2 passes, 609,546 prompt bytes. Verdict: clean exit <code>0</code>, 0 findings at the default priority P0, overall &quot;patch is correct&quot; (0.95 and 0.96). No fix was necessary. The reviewer names two limits of its evidence: no connected device and no workflow run.</td></tr>
-        <tr id="EF9.3" data-status="in_progress"><td>EF9.3</td><td>Council review.</td><td><code>in_progress</code></td><td></td></tr>
+        <tr id="EF9.3" data-status="in_progress"><td>EF9.3</td><td>Council review.</td><td><code>in_progress</code></td><td>Round 1 at <code>bd4fd58</code>: GPT-6.1 Sol 8/10, Claude Opus 5.5 8/10, Gemini Neon 8.5/10. Fixes for the confirmed findings at <code>4d4d3e3</code> (5 work commits). <code>make ci</code>: exit 0, 104 tests. Decisions and probes: <code>proof/efficiency/ef9.3.txt</code>. Round 2 is not complete.</td></tr>
         <tr id="EF9.4" data-status="todo"><td>EF9.4</td><td>Cleanup after the final pull request merges: delete this plan, its proof root, and its index entry.</td><td><code>todo</code></td><td></td></tr>
       </tbody>
     </table>
@@ -1818,6 +1818,7 @@ reply gives the user each result with the UNVERIFIED items.</code></pre>
         <tr><td>2026-12-17</td><td>EF6.2</td><td>Set the tokio feature list and one codegen unit. Measured three clean builds. Let the WASM profile inherit one unit (no size effect). Measured and declined the current-thread runtime.</td><td><code>63c6fd5</code>, <code>proof/efficiency/ef6.2.txt</code></td></tr>
         <tr><td>2026-12-17</td><td>EF9.1</td><td>Ran the final checks and measurements on 3691950 with a new build of the WASM package.</td><td><code>proof/efficiency/ef9.1.txt</code></td></tr>
         <tr><td>2026-12-17T09:10Z</td><td>EF9.2</td><td>Ran the pre-PR review gate on the full branch diff.</td><td>Clean exit, 0 findings (Codex <code>gpt-6.3-astra</code>, high, 2 passes).</td></tr>
+        <tr><td>2026-12-17T10:00Z</td><td>EF9.3</td><td>Round 1 of the council complete. Fixed the confirmed findings (queued report against a user change, old click before the device chooser, reconnect message, deploy compiler flags, three comments, one line order, one new test). Declined the worker update finding after three runs that did not reproduce it.</td><td><code>5e1e800</code>, <code>bd9a8b9</code>, <code>1511158</code>, <code>a9082a6</code>, <code>4d4d3e3</code>; <code>proof/efficiency/ef9.3.txt</code></td></tr>
       </tbody>
     </table>
   </section>

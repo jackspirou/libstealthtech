@@ -1,0 +1,250 @@
+EF9.3  Council review
+=====================
+
+Date: 2026-12-17. Round 1 reviewed commit bd4fd58 (branch
+efficiency-fixes; the code is equal to 3691950). Baseline: fc74122
+(master). Host: macOS arm64. Tools: rustc 1.100.1, wasm-pack 0.14.0,
+chrome-devtools CLI 1.9.0 (Chrome), actionlint.
+
+Panel (decision D2): GPT-6.1 Sol, Claude Opus 5.5, and Gemini Neon, each
+at high effort, each with the same brief, each read-only. No member saw
+the report of a different member in round 1.
+
+Round 1
+-------
+
+| Member          | Score  | Conclusion                                  |
+|-----------------|--------|---------------------------------------------|
+| GPT-6.1 Sol     | 8/10   | Ready after the listed fixes                |
+| Claude Opus 5.5 | 8/10   | Ready after the listed fixes, and after one |
+|                 |        | green CI run on the branch                  |
+| Gemini Neon     | 8.5/10 | Ready after the listed fixes                |
+
+Each finding was checked against the code, and with a probe where a
+probe can show it.
+
+Accepted findings
+-----------------
+
+F1 (Sol 1, Neon 4; added by this work). A state report that waits for
+the next frame replaced the change of the user.
+  Sol's exact sequence (the frame comes during a drag) does not occur:
+  `setSlider` refuses a value while the slider is in use. The sequence
+  that occurs: the user releases the control before the frame, and the
+  Bluetooth write completes before the frame.
+  Fix: each control handler shows the queued report before it shows the
+  change of the user (the slider, toggle, input, mode, and shape
+  handlers in shared.js).
+
+  | Probe (exported site)      | Before (bd4fd58)      | After          |
+  |----------------------------|-----------------------|----------------|
+  | Slider: report 19 queued,  | slider 30, then 19    | slider 30,     |
+  | user sets 30               | after the next frame  | stays 30       |
+  | Mute: report "off" queued, | on, then off after    | on, stays on   |
+  | user clicks Mute           | the next frame        |                |
+  | Mode: report Movies        | no mode, then Movies  | no mode, stays |
+  | queued, user clicks the    | after the next frame  | no mode        |
+  | active Movies button       |                       |                |
+
+  In each run the device got the correct command (`aa 03 02 01 1e`,
+  `aa 03 09 01 01`, `aa 03 09 00`). Thus before the fix the page showed
+  a value that the device did not have. The device has no report for
+  the Manual mode, so no later report corrected the mode buttons.
+
+F3 (Opus 3; added by this work). A connect click during a slow load of
+the WASM module opened the device chooser after the user activation of
+the click ended. A browser refuses the chooser then.
+  Fix: `connect()` in bluetooth.js checks `navigator.userActivation`
+  after the WASM is ready and shows a message. Both click paths (the
+  connect button and the Reconnect button of the saved device) use
+  `connect()`.
+  Probe: the WASM file comes 9 s late; a trusted click comes at 0.8 s;
+  a second trusted click comes after the WASM file. The probe replaces
+  the chooser function, so no real chooser opens.
+
+  | Path           | Before                      | After                 |
+  |----------------|-----------------------------|-----------------------|
+  | Connect button | chooser call at 9,006 ms,   | no chooser call;      |
+  |                | user activation not active  | toast "Connection     |
+  | Reconnect      | chooser call at 9,008 ms,   | failed: Bluetooth     |
+  | button         | user activation not active  | control loaded        |
+  |                |                             | slowly. Try to        |
+  |                |                             | connect again."       |
+  | Second click   |                             | one chooser call,     |
+  | (both paths)   |                             | user activation       |
+  |                |                             | active, connected     |
+
+  After the refused first click on Reconnect, the saved-device row is
+  hidden and the "Scan for Devices" button leads to the chooser. A
+  failed connect hid that row before this work too.
+
+F4 (Neon 7; added by this work). The Reconnect button of the server
+page showed "Connecting..." in place of "Reconnecting to <name>...".
+  Fix: `connectToDevice(address, message)` in app.js.
+  Probe (server page; the probe answers `/api/connect` itself, so the
+  server gets no request; the saved device is made up, "Probe Sofa" at
+  00:11:22:33:44:55):
+  before: "Connecting..."; after: "Reconnecting to Probe Sofa...". In
+  both runs the request body is `{"address":"00:11:22:33:44:55"}`, the
+  error of the answer shows as a toast, the panel goes back to
+  "disconnected", and the saved-device row shows again.
+
+F5 (Neon 3; added by this work). The manual Pages deploy restored the
+cache of the CI release job but had different compiler flags, so cargo
+compiled each crate again.
+  Local probe: a change of `RUSTFLAGS` between two builds of one target
+  directory compiled 12 of 12 crates again; an equal value compiled 0.
+  Fix: `RUSTFLAGS: "-D warnings"` in pages.yml, as in ci.yml.
+  `actionlint`: exit 0. UNVERIFIED on GitHub (no workflow run).
+
+F6 (Opus 4), F7 (Opus 1): comments that did not agree with the code.
+Corrected (shared.js, api.rs).
+
+F8 (Opus 7): `saveProfilesToStorage` recorded the new text before the
+write to storage, so a failed write hid the next change. The write now
+comes first. No probe: one line order, shown by inspection.
+
+F9 (Opus, test note). No test failed when the build hash ignored the
+content of a file. New test
+`a_changed_app_file_gives_a_different_service_worker` (mod.rs).
+  Red, with a temporary break (the hash without the file data):
+    `cargo test -p stealthtech-tools service_worker`
+    test serve::tests::a_changed_app_file_gives_a_different_service_worker ... FAILED
+    assertion `left != right` failed (rust/cli/src/serve/mod.rs:269:9)
+    test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out
+  The two older worker tests passed with the break.
+  Green, with the code restored: `make ci`, 9 CLI tests.
+  Seam: `export()` cannot change an embedded file, so the test calls
+  `service_worker` with its own files. Kept, because a changed `sw.js`
+  is the only way a browser finds a new deployment.
+
+Declined findings
+-----------------
+
+F2 (Neon 1, major; Opus 6, minor). "After a deploy, one page load can
+get files of two builds, because the new worker takes control during
+the load."
+  Not reproduced on the current export, in three runs on new copies of
+  the site. A second build marks index.html, style.css, shared.js, and
+  bluetooth.js.
+
+  | Step                       | Build of the four files | Cache          |
+  |----------------------------|-------------------------|----------------|
+  | Reload 1 after the deploy  | 1, 1, 1, 1              | build 2 only   |
+  | Reload 2                   | 2, 2, 2, 2              | build 2 only   |
+  | Reload, server stopped     | 2, 2, 2, 2              | build 2 only   |
+
+  The run with a 4 s stall of the main thread gives the same table.
+  Timing run: at reload 1 the page requests its files 6 ms to 28 ms
+  after the navigation start, and the new worker takes control at
+  1,844 ms. On the first load the requests start at 8 ms to 60 ms and
+  the worker takes control at 94 ms.
+  Thus a mixed load needs a request after the worker change. The app
+  page makes no later request for a file of the site (the glue file
+  fetches the WASM file one time, at the load).
+  Correction of ef4.4.txt, Probe B: the line "the page already gets the
+  new style.css" came from a request that the probe made after the
+  load. The loaded page had the old style sheet.
+  The proposed fix (no `skipWaiting`) gives a new build only after each
+  tab of the site closes. Declined. A comment in sw-export.js now gives
+  the condition for `skipWaiting`.
+  Remaining risk, not reproduced: two page loads that start some
+  milliseconds before and after the worker change. Other browsers:
+  UNVERIFIED (Web Bluetooth exists only in Chromium browsers).
+
+Sol 2, Neon 8. The typed WASM API has no fabric and arm-type command,
+and exports were removed. Declined: each crate has `publish = false`;
+no tracked file outside `rust/` uses the removed names; the bundled
+page, the server, and the CLI never sent the two commands. The removed
+names are in the final report to the owner.
+
+Opus 2 (a dropped connect request leaves the link), Opus 5 (the
+Bluetooth log has no transport check), Opus 8 (`connected: true` after
+a link loss), Opus 9 (`/docs/` gives 404 on the server page), Neon 2 and
+a Sol note (a reconnect does not restore the subscriptions), Neon 11
+(shared.js is near 2,000 lines): present before this work. Reported to
+the owner as follow-up items. shared.js has 1,962 lines.
+
+Neon 5 (the build hash excludes sw-export.js): an equal hash means
+equal app files, so the content of the cache is equal.
+
+Neon 6 (WASM tests call private functions): the tests existed before
+and keep their byte literals; `encode_command` takes a JS value, which
+a native test cannot make.
+
+Neon 9 (no cache in the WASM job of the release workflow): the workflow
+runs for a tag only, and no measurement shows a gain.
+
+Neon 10 (the retire worker does not return the navigation promises): no
+failure shown; EF4.4 Probe D passed.
+
+Recommendations not applied
+---------------------------
+
+- Sol: "the name of the action-list test overstates the evidence". The
+  name, `a_list_of_actions_gives_each_command_in_order_or_no_command`,
+  gives the result of the parser, which the test asserts.
+- Sol: migration notes for the API removals. No consumer and no
+  change log exist. The removals are in the final report.
+- Opus: `worker_files` reads the `const APP_FILES` line. That line is
+  the interface between `service_worker` and the browser; no other
+  seam gives the list without a browser.
+- Opus: the name-parse test and the action test of the protocol crate
+  overlap. An optional remark with no defect. A deletion needs proof
+  that a different test owns the behavior, and this round did not
+  make that proof.
+- Opus: the server page preloads WASM files that it does not use. The
+  server page loads bluetooth.js and the WASM in each mode (the browser
+  check shows a Bluetooth connect from the server page).
+- Opus: one green CI run before a merge. This needs a push, which the
+  owner did not authorize. UNVERIFIED.
+- Sol, Neon: hardware checks. These need the agreement of the owner.
+
+Checks after the fixes
+----------------------
+
+| Check              | Result                                            |
+|--------------------|---------------------------------------------------|
+| `make wasm-embed`  | exit 0                                            |
+| `make ci`          | exit 0. 104 tests passed, 0 failed: protocol 63,  |
+|                    | wasm 29, cli 9, core unit 1, core doc-tests 2     |
+| `make release`     | exit 0                                            |
+| `actionlint`       | exit 0                                            |
+| Browser check      | The probe of ef9.1.txt on the server page and on  |
+| (ef9.1.txt)        | the exported site: one chooser call, the same     |
+|                    | writes as in ef9.1.txt, no page error             |
+
+Sizes after the fixes
+---------------------
+
+Raw and `gzip -9 -c FILE | wc -c`, in bytes.
+
+| File                       | ef9.1.txt raw | gzip   | Now raw   | gzip   |
+|----------------------------|---------------|--------|-----------|--------|
+| target/release/stealthtech | 4,583,312     |        | 4,583,312 |        |
+| shared.js                  | 65,072        | 15,363 | 65,424    | 15,452 |
+| bluetooth.js               | 17,556        | 4,782  | 17,875    | 4,886  |
+| App page total (6 files)   | 201,713       | 52,788 | 202,384   | 52,981 |
+| Export total (18 files)    | 309,220       | 90,429 | 310,188   | 90,721 |
+
+index.html, style.css, and the two pkg files did not change. Against
+the baseline the app page is 131,840 B smaller raw (-39.4%) and
+55,551 B smaller with gzip (-51.2%).
+
+Behavior changes
+----------------
+
+- A report that waits for a frame shows before the change of the user,
+  not after it.
+- A connect click that comes too long before the WASM is ready gives
+  the message "Bluetooth control loaded slowly. Try to connect again."
+- The server page shows "Reconnecting to <name>..." for the Reconnect
+  button.
+- The manual Pages deploy stops on a compiler warning.
+
+UNVERIFIED
+----------
+
+- All GitHub workflow runs (nothing was pushed).
+- Each path that needs hardware. No probe connected to a real device.
+- The worker update in browsers other than Chrome.
