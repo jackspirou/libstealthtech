@@ -267,12 +267,15 @@
     async function disconnect() {
         try {
             var state = await apiPost("/api/disconnect", {});
+            // The WebSocket message for the end of the session can come
+            // before this reply. Then the log has its line already.
+            var wasConnected = connected;
             connected = false;
             if (ST.isActiveTransport("server")) {
                 ST.updateUI(state);
                 showReconnectOption();
             }
-            ST.addLogEntry("Disconnected from device");
+            if (wasConnected) ST.addLogEntry("Disconnected from device");
         } catch (e) {
             ST.showError("Disconnect failed: " + e.message);
         }
@@ -299,6 +302,9 @@
                 if (data.state) {
                     var wasConnected = connected;
                     connected = data.state.connected != null ? !!data.state.connected : connected;
+                    // The end of a session that this page did not show: the
+                    // page is disconnected already, or it starts a connection.
+                    if (!wasConnected && !connected) return;
                     ST.queueUpdate(data.state);
                     if (wasConnected && !connected) {
                         showReconnectOption();

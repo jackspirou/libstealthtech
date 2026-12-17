@@ -127,13 +127,15 @@ impl SessionGuard<'_> {
 
     /// End the session, if there is one: stop the notification task, then
     /// disconnect the device.
-    pub async fn end(&mut self) {
+    ///
+    /// The result tells whether there was a session.
+    pub async fn end(&mut self) -> bool {
         let Some(Session {
             mut device,
             forwarder,
         }) = self.session.take()
         else {
-            return;
+            return false;
         };
         self.set_view(None);
         if let Some(forwarder) = forwarder {
@@ -145,6 +147,7 @@ impl SessionGuard<'_> {
         if let Err(e) = device.disconnect().await {
             tracing::warn!(error = %e, "Error during disconnect");
         }
+        true
     }
 
     fn set_view(&self, view: Option<DeviceView>) {

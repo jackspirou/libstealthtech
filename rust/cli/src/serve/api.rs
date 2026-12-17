@@ -25,7 +25,7 @@ use libstealthtech_core::protocol::commands::{
 };
 use uuid::Uuid;
 
-use super::state::{AppState, DeviceView};
+use super::state::{AppState, DeviceView, SessionGuard};
 
 // ============================================================================
 // Response types
@@ -182,38 +182,85 @@ fn notification_message(
     })
 }
 
-/// Apply one BLE notification to the device state, then send it to the
-/// WebSocket clients.
+/// The WebSocket message for the end of the device session.
+#[derive(Serialize)]
+struct SessionEndMessage<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    /// The text that the page shows in its log.
+    decoded: &'a str,
+    state: DeviceStateResponse,
+}
+
+/// End the session, if there is one, and tell each WebSocket client.
+///
+/// Without this message, a second page continues to show a connected device
+/// after a different page ends the session. `reason` is the text for the log
+/// of the page.
+async fn end_session(state: &AppState, session: &mut SessionGuard<'_>, reason: &str) {
+    if !session.end().await {
+        return;
+    }
+    let message = SessionEndMessage {
+        kind: "disconnected",
+        decoded: reason,
+        state: DeviceStateResponse::disconnected(),
+    };
+    match serde_json::to_string(&message) {
+        // An error means that there is no client.
+        Ok(text) => drop(state.notifications_tx.send(text.into())),
+        Err(e) => tracing::warn!(error = %e, "Failed to build the session end message"),
+    }
+}
+
+/// The log text of the page for a session that a request ended.
+const DISCONNECTED: &str = "Disconnected from device";
+
+/// Apply one BLE notification to the device state, and build its message
+/// for the WebSocket clients.
 ///
 /// With no client, the message is not built, but the state stays current.
 /// Each client gets the same buffer, so the message is serialized one time.
-fn handle_notification(
+fn apply_notification(
     tx: &broadcast::Sender<Utf8Bytes>,
     view: &DeviceView,
     notification: &ValueNotification,
-) {
+) -> Option<Utf8Bytes> {
     let response = Response::decode(notification.uuid, &notification.value);
     view.state.apply_response(&response);
 
     if tx.receiver_count() == 0 {
-        return;
+        return None;
     }
     let state = DeviceStateResponse::from_view(view);
     match notification_message(notification.uuid, &notification.value, &response, state) {
-        // An error means that each client went away after the check above.
-        Ok(text) => drop(tx.send(text.into())),
-        Err(e) => tracing::warn!(error = %e, "Failed to build the notification message"),
+        Ok(text) => Some(text.into()),
+        Err(e) => {
+            tracing::warn!(error = %e, "Failed to build the notification message");
+            None
+        }
     }
 }
 
-/// Handle each notification of the connected device until its session ends.
+/// Send the messages of the connect burst, then the message of each later
+/// notification of the connected device, until its session ends.
+///
+/// The session starts this task. Thus the WebSocket clients get no message
+/// about a device before its session exists.
 async fn forward_notifications(
+    burst: Vec<Utf8Bytes>,
     mut stream: impl Stream<Item = ValueNotification> + Unpin,
     tx: broadcast::Sender<Utf8Bytes>,
     view: DeviceView,
 ) {
+    // An error means that each client went away after the message was built.
+    let send = |text| drop(tx.send(text));
+
+    burst.into_iter().for_each(send);
     while let Some(notification) = stream.next().await {
-        handle_notification(&tx, &view, &notification);
+        if let Some(text) = apply_notification(&tx, &view, &notification) {
+            send(text);
+        }
     }
 }
 
@@ -460,7 +507,7 @@ async fn connect(state: AppState, address: String) -> axum::response::Response {
     // End the session before the search. The handles of one device share
     // its link, so a later disconnect of the old handle would also end the
     // new session.
-    session.end().await;
+    end_session(&state, &mut session, DISCONNECTED).await;
 
     let discovered = match take_discovered(&state, &address).await {
         Ok(Some(discovered)) => discovered,
@@ -514,16 +561,18 @@ async fn connect(state: AppState, address: String) -> axum::response::Response {
             }
 
             // Collect the notification burst (individual field updates) until
-            // the state is complete, for 500 ms at most.
+            // the state is complete, for 500 ms at most. The forwarder sends
+            // the messages of the burst after the session starts.
+            let mut burst = Vec::new();
             let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
             while !burst_complete(&view.state.snapshot())
                 && let Ok(Some(notification)) =
                     tokio::time::timeout_at(deadline, stream.next()).await
             {
-                handle_notification(&tx, &view, &notification);
+                burst.extend(apply_notification(&tx, &view, &notification));
             }
 
-            Some(forward_notifications(stream, tx, view.clone()))
+            Some(forward_notifications(burst, stream, tx, view.clone()))
         }
         Err(e) => {
             tracing::warn!(error = %e, "Failed to start notifications");
@@ -540,7 +589,7 @@ async fn connect(state: AppState, address: String) -> axum::response::Response {
 /// POST /api/disconnect -- disconnect from the current device.
 async fn disconnect_device(State(state): State<AppState>) -> impl IntoResponse {
     run_to_end(async move {
-        state.session().await.end().await;
+        end_session(&state, &mut state.session().await, DISCONNECTED).await;
         Json(DeviceStateResponse::disconnected()).into_response()
     })
     .await
@@ -827,7 +876,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use libstealthtech_core::protocol::characteristics::CHAR_UPSTREAM;
+    use libstealthtech_core::protocol::characteristics::{CHAR_UPSTREAM, SERVICE_STEALTHTECH};
 
     /// The answer to the state request, in the order of the response codes
     /// in `docs/protocol-mapping.md`.
@@ -917,6 +966,35 @@ mod tests {
                 },
             })
         );
+    }
+
+    #[tokio::test]
+    async fn the_forwarder_sends_the_connect_burst_before_each_later_notification() {
+        let (tx, mut rx) = broadcast::channel(8);
+        let view = DeviceView {
+            name: None,
+            address: "AA:BB".to_string(),
+            state: Default::default(),
+        };
+        let volume = |level: u8| ValueNotification {
+            uuid: CHAR_UPSTREAM,
+            service_uuid: SERVICE_STEALTHTECH,
+            value: vec![0xCC, 0x05, 0xAA, 0x01, level],
+        };
+        let burst = [volume(18), volume(19)]
+            .iter()
+            .filter_map(|notification| apply_notification(&tx, &view, notification))
+            .collect();
+        let later = futures::stream::iter([volume(20)]);
+
+        forward_notifications(burst, later, tx, view).await;
+
+        let mut decoded = Vec::new();
+        while let Ok(text) = rx.try_recv() {
+            let message: serde_json::Value = serde_json::from_str(&text).unwrap();
+            decoded.push(message["decoded"].as_str().unwrap().to_string());
+        }
+        assert_eq!(decoded, ["Volume: 18/36", "Volume: 19/36", "Volume: 20/36"]);
     }
 
     #[test]
