@@ -9,6 +9,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
+use libstealthtech_core::DeviceState;
 use libstealthtech_core::ble::scanner::DiscoveredDevice;
 use libstealthtech_core::device::StealthTechDevice;
 use libstealthtech_core::protocol::characteristics::{
@@ -137,6 +138,34 @@ impl DeviceStateResponse {
             firmware: None,
         }
     }
+}
+
+/// Whether the device has answered the state and version requests in full.
+///
+/// The connect handler replies when this is true, or at its time limit. The
+/// fields are the fields of the connect response that the device reports:
+/// the status notifications and the three firmware versions in
+/// `docs/protocol-mapping.md`.
+///
+/// The rule is strict. A device in standby or in Manual sound mode does not
+/// report each field, so the handler then waits for the full time limit.
+fn burst_complete(state: &DeviceState) -> bool {
+    state.volume.is_some()
+        && state.bass.is_some()
+        && state.treble.is_some()
+        && state.center_volume.is_some()
+        && state.rear_channel_volume.is_some()
+        && state.balance.is_some()
+        && state.mute.is_some()
+        && state.power.is_some()
+        && state.quiet_couch.is_some()
+        && state.subwoofer_connected.is_some()
+        && state.config_shape.is_some()
+        && state.input.is_some()
+        && state.sound_mode.is_some()
+        && state.mcu_version.is_some()
+        && state.dsp_version.is_some()
+        && state.eq_version.is_some()
 }
 
 /// JSON payload for discovered BLE devices.
@@ -343,10 +372,12 @@ async fn connect_device(
                 tracing::warn!(error = %e, "Failed to request firmware version");
             }
 
-            // Collect the notification burst (individual field updates) for up to 500ms
+            // Collect the notification burst (individual field updates) until
+            // the state is complete, for 500 ms at most.
             let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
-            while let Ok(Some(notification)) =
-                tokio::time::timeout_at(deadline, stream.next()).await
+            while !burst_complete(device.state())
+                && let Ok(Some(notification)) =
+                    tokio::time::timeout_at(deadline, stream.next()).await
             {
                 let response = Response::decode(notification.uuid, &notification.value);
                 device.state_mut().apply_response(&response);
@@ -639,5 +670,90 @@ where
             Json(serde_json::json!({ "error": "No device connected" })),
         )
             .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use libstealthtech_core::protocol::commands::Response;
+
+    /// The answer to the state request, in the order of the response codes
+    /// in `docs/protocol-mapping.md`.
+    fn state_answer(power_on: bool, sound_mode: Option<SoundMode>) -> Vec<Response> {
+        let mut answer = vec![
+            Response::Volume(18),
+            Response::CenterVolume(15),
+            Response::Treble(10),
+            Response::Bass(10),
+            Response::MuteState(false),
+            Response::QuietMode(false),
+            Response::Balance(50),
+            Response::Layout(0),
+            Response::CurrentInput(Input::HdmiArc),
+            Response::Power(power_on),
+        ];
+        answer.extend(sound_mode.map(Response::CurrentSoundMode));
+        answer.extend([
+            Response::Covering(1),
+            Response::ArmType(1),
+            Response::SubwooferConnected(true),
+            Response::RearVolume(20),
+        ]);
+        answer
+    }
+
+    /// The answer to the version request for `components` firmware components.
+    fn version_answer(components: u8) -> Vec<Response> {
+        (1..=components)
+            .map(|fw_type| Response::FirmwareVersion {
+                fw_type,
+                major: 1,
+                minor: 71,
+            })
+            .collect()
+    }
+
+    fn state_after(answers: &[Vec<Response>]) -> DeviceState {
+        let mut state = DeviceState::default();
+        for response in answers.iter().flatten() {
+            state.apply_response(response);
+        }
+        state
+    }
+
+    #[test]
+    fn connect_wait_ends_only_after_the_full_state_and_the_three_versions() {
+        let movies = Some(SoundMode::Movies);
+        let rows = [
+            (
+                "full state and versions",
+                vec![state_answer(true, movies), version_answer(3)],
+                true,
+            ),
+            ("no answer", vec![], false),
+            ("no version answer", vec![state_answer(true, movies)], false),
+            (
+                "two of three versions",
+                vec![state_answer(true, movies), version_answer(2)],
+                false,
+            ),
+            ("no state answer", vec![version_answer(3)], false),
+            // Manual mode has no read value, so the device reports no sound mode.
+            (
+                "Manual sound mode",
+                vec![state_answer(true, None), version_answer(3)],
+                false,
+            ),
+            // After the power report, the audio reports of a device in standby are discarded.
+            (
+                "standby",
+                vec![state_answer(false, movies), version_answer(3)],
+                false,
+            ),
+        ];
+        for (name, answers, complete) in rows {
+            assert_eq!(burst_complete(&state_after(&answers)), complete, "{name}");
+        }
     }
 }
