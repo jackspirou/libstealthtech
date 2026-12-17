@@ -80,9 +80,10 @@ pub fn export(output: &Path) -> anyhow::Result<()> {
 /// The files of the exported site, but not its service worker.
 fn site_files() -> anyhow::Result<Vec<SiteFile>> {
     // The embedded files that the app page loads in standalone Web Bluetooth mode
-    const APP_FILES: [&str; 7] = [
+    const APP_FILES: [&str; 8] = [
         "style.css",
         "shared.js",
+        "settings.js",
         "bluetooth.js",
         "favicon.svg",
         "manifest.json",
@@ -247,6 +248,30 @@ mod tests {
             assert!(site.0.join(file).is_file(), "{file}");
             assert!(!file.starts_with("docs/"), "{file}");
             assert_ne!(file, "sw.js");
+        }
+    }
+
+    /// The `src` of each script file that a page loads.
+    fn scripts(page: &str) -> Vec<&str> {
+        page.split("<script ")
+            .skip(1)
+            .filter_map(|tag| {
+                let attributes = tag.split('>').next()?;
+                attributes.split(r#"src=""#).nth(1)?.split('"').next()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_service_worker_keeps_each_script_that_the_app_page_loads() {
+        let site = Site::export("worker-scripts");
+        let page = site.text("index.html");
+        let scripts = scripts(&page);
+        let files = worker_files(&site);
+
+        assert!(scripts.contains(&"shared.js"), "{scripts:?}");
+        for script in scripts {
+            assert!(files.iter().any(|kept| kept == script), "{script}");
         }
     }
 

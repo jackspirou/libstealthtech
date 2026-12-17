@@ -146,6 +146,11 @@
     });
   }
 
+  function setTheme(theme) {
+    currentThemeIndex = themes.indexOf(theme);
+    applyTheme();
+  }
+
   initTheme();
 
   // ---------- Analytics helper ----------
@@ -1779,95 +1784,6 @@
     });
   }
 
-  // ---------- Settings Modal ----------
-
-  function showSettings() {
-    var theme = themes[currentThemeIndex];
-    var m = showModal(
-      "<h3>Settings</h3>" +
-        '<div class="settings-section">' +
-        '<span class="settings-label">Appearance</span>' +
-        '<div class="button-group">' +
-        '<button class="btn btn-option settings-theme-btn' +
-        (theme === "auto" ? " active" : "") +
-        '" data-theme-val="auto">Auto</button>' +
-        '<button class="btn btn-option settings-theme-btn' +
-        (theme === "light" ? " active" : "") +
-        '" data-theme-val="light">Light</button>' +
-        '<button class="btn btn-option settings-theme-btn' +
-        (theme === "dark" ? " active" : "") +
-        '" data-theme-val="dark">Dark</button>' +
-        "</div>" +
-        "</div>" +
-        '<div class="settings-section">' +
-        '<span class="settings-label">Layout</span>' +
-        '<button class="btn btn-secondary settings-reset-btn">Reset Layout</button>' +
-        "</div>" +
-        '<div class="settings-section">' +
-        '<span class="settings-label">Tips</span>' +
-        '<button class="btn btn-secondary settings-reset-tip-btn">Reset Tip Memory</button>' +
-        "</div>" +
-        '<div class="settings-section">' +
-        '<span class="settings-label">Saved Devices</span>' +
-        '<button class="btn btn-secondary settings-forget-devices-btn">Forget Saved Devices</button>' +
-        "</div>" +
-        '<div class="settings-section">' +
-        '<span class="settings-label">Sound Profiles</span>' +
-        '<button class="btn btn-secondary settings-clear-profiles-btn">Clear Sound Profiles</button>' +
-        "</div>" +
-        '<div class="settings-section">' +
-        '<button class="btn btn-danger settings-reset-all-btn">Reset All</button>' +
-        "</div>",
-    );
-    if (!m) return;
-
-    var themeBtns = m.overlay.querySelectorAll(".settings-theme-btn");
-    themeBtns.forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        var val = btn.getAttribute("data-theme-val");
-        currentThemeIndex = themes.indexOf(val);
-        applyTheme();
-        themeBtns.forEach(function (b) {
-          b.classList.remove("active");
-        });
-        btn.classList.add("active");
-      });
-    });
-
-    m.overlay.querySelector(".settings-reset-btn").addEventListener("click", function () {
-      resetLayout();
-      m.close();
-    });
-
-    m.overlay.querySelector(".settings-reset-tip-btn").addEventListener("click", function () {
-      StealthTech.resetTip();
-      m.close();
-    });
-
-    m.overlay.querySelector(".settings-forget-devices-btn").addEventListener("click", function () {
-      StealthTech.forgetDevices();
-      m.close();
-    });
-
-    m.overlay.querySelector(".settings-clear-profiles-btn").addEventListener("click", function () {
-      StealthTech.clearProfiles();
-      m.close();
-    });
-
-    m.overlay.querySelector(".settings-reset-all-btn").addEventListener("click", function () {
-      StealthTech.resetAll();
-      m.close();
-    });
-  }
-
-  var settingsBtn = $("#settings-btn");
-  if (settingsBtn) {
-    settingsBtn.addEventListener("click", function () {
-      showSettings();
-      trackEvent("settings_open");
-    });
-  }
-
   // ---------- Saved device row helper ----------
 
   function renderSavedDevice(container, opts) {
@@ -1922,6 +1838,13 @@
     buildFirmwareString: buildFirmwareString,
     $: $,
     $$: $$,
+    // For the page scripts that load after this file
+    trackEvent: trackEvent,
+    showModal: showModal,
+    theme: function () {
+      return themes[currentThemeIndex];
+    },
+    setTheme: setTheme,
     resetTip: function () {
       localStorage.removeItem(TIP_ACTIONS_KEY);
       localStorage.removeItem(TIP_DISMISSED_KEY);
