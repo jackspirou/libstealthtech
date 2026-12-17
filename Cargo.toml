@@ -29,7 +29,7 @@ libstealthtech-protocol = { path = "rust/protocol" }
 libstealthtech-core = { path = "rust/core" }
 
 # Cross-platform BLE
-btleplug = "0.11"
+btleplug = "0.13"
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }
