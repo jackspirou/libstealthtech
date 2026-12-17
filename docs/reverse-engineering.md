@@ -124,8 +124,11 @@ AT commands (e.g., `AT+GATTD` for BLE data, `AT+ON`/`AT+OFF` for power).
 
 ### What We Still Need to Discover
 
-1. **Device advertisement name** — What exactly does the center channel advertise as?
-   Run `stealthtech sniff scan-all` to find out.
+1. **Device advertisement content** — One center channel is measured (2026-12-17,
+   macOS, scan only). It advertises the local name "StealthTech Sound + Charge" and
+   one service UUID, `65786365-6c70-6f69-6e74-2e636f6d0000`. It sends no manufacturer
+   data and no service data. Units with other firmware are not measured. Run
+   `stealthtech sniff scan-all` to compare your unit.
 
 2. **Custom GATT service UUIDs** — The QCC3008 likely exposes 1-3 custom services
    beyond the standard Device Information Service (0x180A). These will have full 128-bit
