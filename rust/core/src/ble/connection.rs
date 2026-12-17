@@ -50,6 +50,11 @@ pub struct ConnectionConfig {
     /// Maximum delay between reconnection attempts.
     pub reconnect_max_delay: Duration,
     /// Timeout for initial connection.
+    ///
+    /// The default is 30 s. A measured center channel took from 1.6 s to
+    /// 28.7 s to connect. In 20 attempts with a 30 s limit, it connected in
+    /// 14 in less than 15 s and in 16 in less than 30 s. No longer limit was
+    /// measured. The limit costs time only when the connection fails.
     pub connect_timeout: Duration,
     /// Timeout for GATT service discovery after connection.
     pub discovery_timeout: Duration,
@@ -79,7 +84,7 @@ impl Default for ConnectionConfig {
             max_reconnect_attempts: 10,
             reconnect_base_delay: Duration::from_millis(500),
             reconnect_max_delay: Duration::from_secs(30),
-            connect_timeout: Duration::from_secs(15),
+            connect_timeout: Duration::from_secs(30),
             discovery_timeout: Duration::from_secs(10),
         }
     }
