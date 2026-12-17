@@ -188,31 +188,59 @@
 
   // ---------- Notification log ----------
 
-  function addLogEntry(message) {
-    if (logEmpty) {
-      logEmpty.style.display = "none";
-    }
+  // The log card is closed by default. The entries stay in memory, and the
+  // page gets their nodes only while the card is open.
+  var LOG_LIMIT = 200;
+  var logCard = $("#log-card");
+  var logEntries = [];
+  var logStale = false; // the entries changed while the card was closed
+  var logTimeFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "numeric", second: "numeric", hour12: true });
 
-    var entry = document.createElement("div");
-    entry.className = "log-entry";
-
-    var now = new Date();
-    var time = now.toLocaleTimeString("en-US", { hour12: true }) + "." + String(now.getMilliseconds()).padStart(3, "0");
-
-    entry.innerHTML =
+  function logNode(entry) {
+    var node = document.createElement("div");
+    node.className = "log-entry";
+    node.innerHTML =
       '<span class="log-time">' +
-      time +
+      logTimeFormat.format(entry.time) +
+      "." +
+      String(entry.time.getMilliseconds()).padStart(3, "0") +
       '</span><span class="log-message">' +
-      escapeHtml(message) +
+      escapeHtml(entry.message) +
       "</span>";
+    return node;
+  }
 
-    logContainer.appendChild(entry);
+  // Make the list again from the entries in memory. The empty text stays
+  // the first child.
+  function showLog() {
+    logStale = false;
+    logContainer.textContent = "";
+    logEmpty.style.display = logEntries.length ? "none" : "";
+    logContainer.appendChild(logEmpty);
+    logEntries.forEach(function (entry) {
+      logContainer.appendChild(logNode(entry));
+    });
     logContainer.scrollTop = logContainer.scrollHeight;
+  }
 
-    // Keep log to 200 entries max
-    while (logContainer.children.length > 201) {
+  function addLogEntry(message) {
+    var entry = { time: new Date(), message: message };
+    logEntries.push(entry);
+    if (logEntries.length > LOG_LIMIT) logEntries.shift();
+    if (logCard.classList.contains("collapsed")) {
+      logStale = true;
+      return;
+    }
+    if (logStale) {
+      showLog();
+      return;
+    }
+    logEmpty.style.display = "none";
+    logContainer.appendChild(logNode(entry));
+    while (logContainer.children.length > LOG_LIMIT + 1) {
       logContainer.removeChild(logContainer.children[1]);
     }
+    logContainer.scrollTop = logContainer.scrollHeight;
   }
 
   function escapeHtml(text) {
@@ -220,9 +248,8 @@
   }
 
   clearLogBtn.addEventListener("click", function () {
-    logContainer.innerHTML =
-      '<div class="log-empty" id="log-empty">No notifications yet. Connect to a device to begin.</div>';
-    logEmpty = logContainer.querySelector("#log-empty");
+    logEntries = [];
+    showLog();
     trackEvent("log_clear");
   });
 
@@ -1449,6 +1476,7 @@
     } else {
       card.classList.remove("collapsed");
       header.setAttribute("aria-expanded", "true");
+      if (card === logCard && logStale) showLog();
       if (animate) {
         body.style.maxHeight = body.scrollHeight + "px";
         var onEnd = function () {
