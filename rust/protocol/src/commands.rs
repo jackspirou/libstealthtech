@@ -634,13 +634,16 @@ impl Response {
         )
     }
 
-    /// Decode a BLE notification from the UpStream characteristic.
+    /// Decode a BLE notification.
+    ///
+    /// Only the UpStream characteristic has the status and version formats,
+    /// so the data of each other characteristic is [`Response::Unknown`].
     ///
     /// Parses the last 2 bytes as `<response_code> <value>` for standard
     /// status responses. Version responses (`AA 01 03 ...`) are detected
     /// and parsed separately.
     pub fn decode(characteristic_uuid: Uuid, data: &[u8]) -> Self {
-        if data.len() < 4 {
+        if characteristic_uuid != CHAR_UPSTREAM || data.len() < 4 {
             return Response::Unknown {
                 characteristic_uuid,
                 data: data.to_vec(),
@@ -1075,6 +1078,28 @@ mod tests {
             Response::decode(CHAR_UPSTREAM, &data),
             Response::Unknown { .. }
         ));
+    }
+
+    #[test]
+    fn decode_gives_unknown_for_the_data_of_a_different_characteristic() {
+        // A monitor of all characteristics gives each notification to the
+        // decoder. Only UpStream has the status and version formats.
+        let status = make_notification(0x01, 18);
+        assert_eq!(
+            Response::decode(CHAR_EQ_CONTROL, &status),
+            Response::Unknown {
+                characteristic_uuid: CHAR_EQ_CONTROL,
+                data: status.clone(),
+            }
+        );
+        let version = vec![0xCC, 0x06, 0xAA, 0x01, 0x03, 0x01, 0x01, 0x47];
+        assert_eq!(
+            Response::decode(CHAR_EQ_CONTROL, &version),
+            Response::Unknown {
+                characteristic_uuid: CHAR_EQ_CONTROL,
+                data: version.clone(),
+            }
+        );
     }
 
     // --- SoundMode write/read roundtrip ---
