@@ -9,7 +9,7 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 
-use libstealthtech_core::ble::scanner::Scanner;
+use libstealthtech_core::ble::scanner::{SCAN_WINDOW, SEARCH_LIMIT, Scanner};
 use libstealthtech_core::device::StealthTechDevice;
 use libstealthtech_core::protocol::commands::*;
 
@@ -26,9 +26,11 @@ struct Cli {
     command: Commands,
 
     /// BLE scan time limit in seconds. A command that connects stops the
-    /// scan when it finds the device.
-    #[arg(long, default_value = "5")]
-    scan_timeout: u64,
+    /// scan when it finds the device. With no value, the limit of those
+    /// commands is 20, and a scan for a list of devices takes 5. `scan` then
+    /// continues to at most 20 when it found no device.
+    #[arg(long)]
+    scan_timeout: Option<u64>,
 
     /// Target device BLE address (skip scan if known).
     #[arg(long)]
@@ -109,12 +111,13 @@ enum Commands {
         port: u16,
     },
 
-    /// Export static Web Bluetooth UI files (no server needed).
+    /// Export static Web Bluetooth UI files (no `stealthtech serve` needed).
     ///
     /// Outputs a self-contained static website that works with Web Bluetooth
-    /// directly in Chrome. Can be opened from file:// or hosted on any
-    /// static server. A hosted copy keeps the files of its app page in a
-    /// service worker, so the page opens again with no network.
+    /// directly in Chrome. Host the files on a static web server, at an
+    /// https address or on localhost: Chrome does not load the scripts of
+    /// the page from a file:// address. A hosted copy keeps the files of its
+    /// app page in a service worker, so the page opens again with no network.
     Export {
         /// Output directory for static files.
         #[arg(long, default_value = ".")]
@@ -192,7 +195,8 @@ async fn main() -> anyhow::Result<()> {
     match cli.command {
         Commands::Scan => {
             let scanner = Scanner::new().await?;
-            let devices = scanner.scan(Duration::from_secs(cli.scan_timeout)).await?;
+            let times = ScanTimes::new(cli.scan_timeout);
+            let devices = scanner.scan_until_found(times.window, times.limit).await?;
 
             if devices.is_empty() {
                 println!("No StealthTech devices found.");
@@ -299,7 +303,7 @@ async fn main() -> anyhow::Result<()> {
         }
 
         Commands::Sniff { command } => {
-            sniff::run(command, cli.scan_timeout).await?;
+            sniff::run(command, ScanTimes::new(cli.scan_timeout)).await?;
         }
 
         Commands::Serve { port } => {
@@ -314,6 +318,36 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The scan times of one command line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScanTimes {
+    /// The time that a scan for a list of devices listens.
+    pub window: Duration,
+    /// The time limit of a search that stops when the device shows.
+    pub limit: Duration,
+}
+
+impl ScanTimes {
+    /// The times for the value of `--scan-timeout`. A value from the user
+    /// sets the two times, so a scan for a list of devices then has a fixed
+    /// time.
+    fn new(scan_timeout: Option<u64>) -> Self {
+        match scan_timeout {
+            Some(seconds) => {
+                let time = Duration::from_secs(seconds);
+                Self {
+                    window: time,
+                    limit: time,
+                }
+            }
+            None => Self {
+                window: SCAN_WINDOW,
+                limit: SEARCH_LIMIT,
+            },
+        }
+    }
+}
+
 /// Scan for and connect to a StealthTech device.
 ///
 /// The scan stops when the device shows, so `--scan-timeout` is only the
@@ -321,7 +355,7 @@ async fn main() -> anyhow::Result<()> {
 /// so devices with non-standard names can still be found by address.
 async fn find_and_connect(cli: &Cli) -> anyhow::Result<StealthTechDevice> {
     let scanner = Scanner::new().await?;
-    let timeout = Duration::from_secs(cli.scan_timeout);
+    let timeout = ScanTimes::new(cli.scan_timeout).limit;
 
     let device = if let Some(ref addr) = cli.address {
         scanner
@@ -344,4 +378,26 @@ async fn find_and_connect(cli: &Cli) -> anyhow::Result<StealthTechDevice> {
     );
 
     StealthTechDevice::connect(device).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scan_times(arguments: &[&str]) -> ScanTimes {
+        let cli = Cli::try_parse_from(arguments).unwrap_or_else(|error| panic!("{error}"));
+        ScanTimes::new(cli.scan_timeout)
+    }
+
+    #[test]
+    fn a_search_with_no_scan_timeout_has_the_limit_that_found_the_measured_device() {
+        let times = scan_times(&["stealthtech", "scan"]);
+        assert_eq!(times.window, Duration::from_secs(5));
+        assert_eq!(times.limit, Duration::from_secs(20));
+
+        // A value from the user sets the two times
+        let times = scan_times(&["stealthtech", "--scan-timeout", "8", "scan"]);
+        assert_eq!(times.window, Duration::from_secs(8));
+        assert_eq!(times.limit, Duration::from_secs(8));
+    }
 }

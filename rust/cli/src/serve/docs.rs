@@ -1,9 +1,13 @@
 //! Documentation page generation from embedded Markdown files.
 //!
 //! Embeds the Markdown file of each documentation page at compile time and
-//! converts it to a styled HTML page during `stealthtech export`. No other
-//! file of the `docs/` directory is in the binary.
+//! converts it to a styled HTML page. `stealthtech export` writes the pages to
+//! the site, and `stealthtech serve` gives them below `/docs/`. No other file
+//! of the `docs/` directory is in the binary.
 
+use axum::http::StatusCode;
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use pulldown_cmark::{Options, Parser, html};
 
 /// The file name of the stylesheet of the documentation pages, in the
@@ -126,13 +130,15 @@ fn doc_page_html(slug: &str, title: &str, description: &str, body: &str) -> Stri
     <script>
     (function() {{
         var K = "stealthtech-theme", T = ["auto","light","dark"];
-        var i = Math.max(0, T.indexOf(localStorage.getItem(K) || "auto"));
+        var i = 0;
+        // The browser can refuse the storage
+        try {{ i = Math.max(0, T.indexOf(localStorage.getItem(K) || "auto")); }} catch (e) {{}}
         function a() {{
             var t = T[i];
             if (t === "auto") document.documentElement.removeAttribute("data-theme");
             else document.documentElement.setAttribute("data-theme", t);
             document.getElementById("theme-icon").textContent = t === "auto" ? "\u2699" : t === "light" ? "\u2600" : "\u263E";
-            localStorage.setItem(K, t);
+            try {{ localStorage.setItem(K, t); }} catch (e) {{}}
         }}
         a();
         document.getElementById("theme-toggle").addEventListener("click", function() {{ i = (i + 1) % T.length; a(); }});
@@ -154,12 +160,48 @@ fn doc_page_html(slug: &str, title: &str, description: &str, body: &str) -> Stri
 pub fn render_all() -> Vec<(String, String)> {
     DOC_PAGES
         .iter()
-        .map(|meta| {
-            let body = rewrite_doc_links(&markdown_to_html(meta.markdown));
-            let html = doc_page_html(meta.slug, meta.title, meta.description, &body);
-            (format!("{}.html", meta.slug), html)
-        })
+        .map(|meta| (format!("{}.html", meta.slug), render(meta)))
         .collect()
+}
+
+/// The HTML page of one documentation page.
+fn render(meta: &DocMeta) -> String {
+    let body = rewrite_doc_links(&markdown_to_html(meta.markdown));
+    doc_page_html(meta.slug, meta.title, meta.description, &body)
+}
+
+/// The response of the local server for a path of the documentation, or
+/// `None` for each other path.
+///
+/// The paths are the paths of the exported site, so the links of the pages
+/// are correct in the two places. A path below `/docs/` with no page gives
+/// `404 Not Found`, not the page of the app.
+pub fn response(path: &str) -> Option<Response> {
+    if path == "/docs" {
+        // The links of the pages are relative, so the directory needs its
+        // `/`. Temporary, so that no browser keeps the answer for this port.
+        return Some(Redirect::temporary("/docs/").into_response());
+    }
+    let file = path.strip_prefix("/docs/")?;
+
+    // `no-cache`: a page changes only with the binary, and the client asks
+    // each time, so a new binary shows its pages at once.
+    let page = |html: String| ([(CACHE_CONTROL, "no-cache")], Html(html)).into_response();
+    Some(match file {
+        "" | "index.html" => page(render_index()),
+        STYLESHEET_FILE => (
+            [(CACHE_CONTROL, "no-cache"), (CONTENT_TYPE, "text/css")],
+            STYLESHEET,
+        )
+            .into_response(),
+        _ => match DOC_PAGES
+            .iter()
+            .find(|meta| file.strip_suffix(".html") == Some(meta.slug))
+        {
+            Some(meta) => page(render(meta)),
+            None => StatusCode::NOT_FOUND.into_response(),
+        },
+    })
 }
 
 /// Generate the documentation index page.
@@ -222,13 +264,15 @@ pub fn render_index() -> String {
     <script>
     (function() {{
         var K = "stealthtech-theme", T = ["auto","light","dark"];
-        var i = Math.max(0, T.indexOf(localStorage.getItem(K) || "auto"));
+        var i = 0;
+        // The browser can refuse the storage
+        try {{ i = Math.max(0, T.indexOf(localStorage.getItem(K) || "auto")); }} catch (e) {{}}
         function a() {{
             var t = T[i];
             if (t === "auto") document.documentElement.removeAttribute("data-theme");
             else document.documentElement.setAttribute("data-theme", t);
             document.getElementById("theme-icon").textContent = t === "auto" ? "\u2699" : t === "light" ? "\u2600" : "\u263E";
-            localStorage.setItem(K, t);
+            try {{ localStorage.setItem(K, t); }} catch (e) {{}}
         }}
         a();
         document.getElementById("theme-toggle").addEventListener("click", function() {{ i = (i + 1) % T.length; a(); }});

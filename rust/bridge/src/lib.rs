@@ -217,9 +217,12 @@ impl StealthTechBleDevice {
     pub async fn connect(address: String) -> Result<Arc<Self>, StealthTechError> {
         let device = tokio::task::spawn(async move {
             let scanner = libstealthtech_core::ble::scanner::Scanner::new().await?;
-            // The scan stops when the device shows. 10 seconds is the upper limit.
+            // The scan stops when the device shows
             let discovered = scanner
-                .find_stealthtech_by_address(&address, Duration::from_secs(10))
+                .find_stealthtech_by_address(
+                    &address,
+                    libstealthtech_core::ble::scanner::SEARCH_LIMIT,
+                )
                 .await?
                 .ok_or_else(|| {
                     anyhow::anyhow!("Device with address '{}' not found during scan", address)

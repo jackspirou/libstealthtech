@@ -13,6 +13,8 @@ use std::borrow::Cow;
 use std::path::Path;
 
 use axum::Router;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use sha2::{Digest, Sha256};
 
 /// Start the web server on the given port.
@@ -20,17 +22,27 @@ use sha2::{Digest, Sha256};
 /// This is the entry point for the `stealthtech serve` subcommand.
 pub async fn run(port: u16) -> anyhow::Result<()> {
     let state = state::AppState::new().await?;
+    tokio::spawn(api::watch_link(state.clone()));
 
     let app = Router::new()
         .nest("/api", api::routes())
         .route("/ws", axum::routing::get(ws::handler))
-        .fallback(embed::static_handler)
+        .fallback(site_handler)
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", port)).await?;
     println!("StealthTech web UI: http://localhost:{}", port);
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+/// Each path that is not a path of the API: a documentation page or an
+/// embedded file of the web UI.
+async fn site_handler(uri: Uri, headers: HeaderMap) -> Response {
+    match docs::response(uri.path()) {
+        Some(response) => response,
+        None => embed::static_handler(uri, headers).await.into_response(),
+    }
 }
 
 /// One file of the exported site.
@@ -80,9 +92,12 @@ pub fn export(output: &Path) -> anyhow::Result<()> {
 /// The files of the exported site, but not its service worker.
 fn site_files() -> anyhow::Result<Vec<SiteFile>> {
     // The embedded files that the app page loads in standalone Web Bluetooth mode
-    const APP_FILES: [&str; 7] = [
+    const APP_FILES: [&str; 10] = [
         "style.css",
         "shared.js",
+        "profiles.js",
+        "layout.js",
+        "settings.js",
         "bluetooth.js",
         "favicon.svg",
         "manifest.json",
@@ -165,6 +180,8 @@ fn service_worker(site: &[SiteFile]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::http::StatusCode;
+    use axum::http::header::{CONTENT_TYPE, LOCATION};
     use std::path::PathBuf;
 
     /// The exported site, in a directory that exists only during one test.
@@ -215,6 +232,50 @@ mod tests {
         assert!(!site.text("style.css").contains(".doc-"));
     }
 
+    async fn get(path: &str) -> Response {
+        site_handler(path.parse().unwrap(), HeaderMap::new()).await
+    }
+
+    async fn text(response: Response) -> String {
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        String::from_utf8(body.to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_server_gives_the_documentation_that_its_page_links() {
+        let page = text(get("/").await).await;
+        assert!(page.contains(r#"<a class="docs-link" href="/docs/""#));
+
+        let index = get("/docs/").await;
+        assert_eq!(index.status(), StatusCode::OK);
+        assert_eq!(index.headers()[CONTENT_TYPE], "text/html; charset=utf-8");
+        let index = text(index).await;
+        assert!(index.contains(r#"href="protocol-mapping.html""#));
+        assert_eq!(stylesheets(&index), ["../style.css", "docs.css"]);
+
+        let page = get("/docs/protocol-mapping.html").await;
+        assert_eq!(page.status(), StatusCode::OK);
+        assert_eq!(page.headers()[CONTENT_TYPE], "text/html; charset=utf-8");
+        assert!(text(page).await.contains("<title>Protocol Mapping"));
+
+        let stylesheet = get("/docs/docs.css").await;
+        assert_eq!(stylesheet.status(), StatusCode::OK);
+        assert_eq!(stylesheet.headers()[CONTENT_TYPE], "text/css");
+        assert!(text(stylesheet).await.contains(".doc-content"));
+
+        // A path with no page gives no page of the app in its place
+        for path in ["/docs/no-such-page.html", "/docs/no-such-page"] {
+            assert_eq!(get(path).await.status(), StatusCode::NOT_FOUND, "{path}");
+        }
+
+        // The links of the pages are relative, so the directory needs its `/`
+        let directory = get("/docs").await;
+        assert_eq!(directory.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(directory.headers()[LOCATION], "/docs/");
+    }
+
     /// The files that the service worker of the site gets at its installation.
     fn worker_files(site: &Site) -> Vec<String> {
         let worker = site.text("sw.js");
@@ -247,6 +308,30 @@ mod tests {
             assert!(site.0.join(file).is_file(), "{file}");
             assert!(!file.starts_with("docs/"), "{file}");
             assert_ne!(file, "sw.js");
+        }
+    }
+
+    /// The `src` of each script file that a page loads.
+    fn scripts(page: &str) -> Vec<&str> {
+        page.split("<script ")
+            .skip(1)
+            .filter_map(|tag| {
+                let attributes = tag.split('>').next()?;
+                attributes.split(r#"src=""#).nth(1)?.split('"').next()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_service_worker_keeps_each_script_that_the_app_page_loads() {
+        let site = Site::export("worker-scripts");
+        let page = site.text("index.html");
+        let scripts = scripts(&page);
+        let files = worker_files(&site);
+
+        assert!(scripts.contains(&"shared.js"), "{scripts:?}");
+        for script in scripts {
+            assert!(files.iter().any(|kept| kept == script), "{script}");
         }
     }
 

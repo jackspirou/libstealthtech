@@ -1,6 +1,12 @@
 /* ============================================================================
    StealthTech Remote -- CSS
    System-aware light/dark mode with manual toggle
+
+   This file owns the look of the app page: the color values of the two
+   themes and the styles of each card. The documentation pages load it for
+   the same values. It is one file of more than 1,500 lines because the page
+   loads it in one request that blocks the first paint. A split gives more
+   requests and no fewer bytes. Split it by card before it has 2,000 lines.
    ============================================================================ */
 
 /* ---------- Custom Properties (Light Mode Defaults) ---------- */

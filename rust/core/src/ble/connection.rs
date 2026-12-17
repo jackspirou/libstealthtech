@@ -41,6 +41,9 @@ impl fmt::Display for ConnectionState {
 #[derive(Debug, Clone)]
 pub struct ConnectionConfig {
     /// Maximum number of reconnection attempts before giving up.
+    ///
+    /// With 0, a read or a write that fails returns its error at once, and
+    /// the caller owns the recovery.
     pub max_reconnect_attempts: u32,
     /// Base delay between reconnection attempts (exponential backoff applied).
     pub reconnect_base_delay: Duration,
@@ -92,6 +95,9 @@ pub struct Connection {
     /// The characteristics from the last service discovery. The peripheral
     /// makes a new set for each request, so a write uses this one.
     characteristics: Arc<BTreeSet<Characteristic>>,
+    /// The characteristics with a subscription. A new link has no
+    /// subscription, so a reconnection subscribes to each of them again.
+    subscribed: Vec<Characteristic>,
     state_tx: watch::Sender<ConnectionState>,
     state_rx: watch::Receiver<ConnectionState>,
 }
@@ -104,6 +110,7 @@ impl Connection {
             peripheral,
             config,
             characteristics: Arc::default(),
+            subscribed: Vec::new(),
             state_tx,
             state_rx,
         }
@@ -171,8 +178,8 @@ impl Connection {
                 Ok(data)
             }
             Err(e) => {
-                warn!(error = %e, uuid = %characteristic.uuid, "BLE read failed, attempting reconnect");
-                self.reconnect().await?;
+                warn!(error = %e, uuid = %characteristic.uuid, "BLE read failed");
+                self.reconnect("read", &e).await?;
                 let data = self.peripheral.read(characteristic).await?;
                 Ok(data)
             }
@@ -200,8 +207,8 @@ impl Connection {
         {
             Ok(()) => Ok(()),
             Err(e) => {
-                warn!(error = %e, uuid = %characteristic.uuid, "BLE write failed, attempting reconnect");
-                self.reconnect().await?;
+                warn!(error = %e, uuid = %characteristic.uuid, "BLE write failed");
+                self.reconnect("write", &e).await?;
                 self.peripheral
                     .write(characteristic, data, write_type)
                     .await?;
@@ -230,8 +237,13 @@ impl Connection {
     }
 
     /// Subscribe to notifications on a characteristic.
-    pub async fn subscribe(&self, characteristic: &Characteristic) -> anyhow::Result<()> {
+    ///
+    /// The subscription stays through a reconnection.
+    pub async fn subscribe(&mut self, characteristic: &Characteristic) -> anyhow::Result<()> {
         self.peripheral.subscribe(characteristic).await?;
+        if !self.subscribed.contains(characteristic) {
+            self.subscribed.push(characteristic.clone());
+        }
         debug!(uuid = %characteristic.uuid, "Subscribed to notifications");
         Ok(())
     }
@@ -250,8 +262,9 @@ impl Connection {
         &self.peripheral
     }
 
-    /// Attempt to reconnect with exponential backoff.
-    async fn reconnect(&mut self) -> anyhow::Result<()> {
+    /// Attempt to reconnect with exponential backoff, after the error
+    /// `cause` of the read or write `operation`.
+    async fn reconnect(&mut self, operation: &str, cause: &btleplug::Error) -> anyhow::Result<()> {
         for attempt in 1..=self.config.max_reconnect_attempts {
             self.state_tx
                 .send_replace(ConnectionState::Reconnecting { attempt });
@@ -275,16 +288,28 @@ impl Connection {
             {
                 Ok(Ok(())) => {
                     // Re-discover services after reconnection
-                    if let Ok(Ok(())) = tokio::time::timeout(
+                    match tokio::time::timeout(
                         self.config.discovery_timeout,
                         self.peripheral.discover_services(),
                     )
                     .await
                     {
-                        self.characteristics = Arc::new(self.peripheral.characteristics());
-                        self.state_tx.send_replace(ConnectionState::Connected);
-                        info!(attempt, "Reconnected successfully");
-                        return Ok(());
+                        Ok(Ok(())) => {
+                            self.characteristics = Arc::new(self.peripheral.characteristics());
+                            self.subscribe_again().await;
+                            self.state_tx.send_replace(ConnectionState::Connected);
+                            info!(attempt, "Reconnected successfully");
+                            return Ok(());
+                        }
+                        Ok(Err(e)) => {
+                            error!(attempt, error = %e, "Service discovery failed after the reconnection");
+                        }
+                        Err(_) => {
+                            error!(
+                                attempt,
+                                "Service discovery timed out after the reconnection"
+                            );
+                        }
                     }
                 }
                 Ok(Err(e)) => {
@@ -297,10 +322,26 @@ impl Connection {
         }
 
         self.state_tx.send_replace(ConnectionState::Disconnected);
-        Err(anyhow::anyhow!(
-            "Failed to reconnect after {} attempts",
-            self.config.max_reconnect_attempts
-        ))
+        Err(match self.config.max_reconnect_attempts {
+            // There was no attempt, so the cause is the full report.
+            0 => anyhow::anyhow!("BLE {operation} failed: {cause}"),
+            attempts => anyhow::anyhow!("Failed to reconnect after {attempts} attempts"),
+        })
+    }
+
+    /// Subscribe to each characteristic that had a subscription on the link
+    /// before the reconnection.
+    ///
+    /// A subscription that fails is a warning, and the others continue.
+    async fn subscribe_again(&self) {
+        for characteristic in &self.subscribed {
+            match self.peripheral.subscribe(characteristic).await {
+                Ok(()) => debug!(uuid = %characteristic.uuid, "Subscribed to notifications again"),
+                Err(e) => {
+                    warn!(uuid = %characteristic.uuid, error = %e, "Failed to subscribe again")
+                }
+            }
+        }
     }
 }
 
