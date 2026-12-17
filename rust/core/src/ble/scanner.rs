@@ -14,6 +14,17 @@ use tracing::{info, warn};
 
 use crate::protocol::characteristics::is_stealthtech_name;
 
+/// The time that a scan for a list of devices listens.
+pub const SCAN_WINDOW: Duration = Duration::from_secs(5);
+
+/// The time limit of a search that stops when the device shows.
+///
+/// A measured center channel took from 2.4 s to 18.8 s to show. It showed in
+/// 16 of 16 searches with a 20 s limit, in 13 of them in less than 10 s, and
+/// in 10 of them in less than 5 s. The limit costs time only when the device
+/// is absent.
+pub const SEARCH_LIMIT: Duration = Duration::from_secs(20);
+
 /// BLE scanner that discovers StealthTech devices.
 pub struct Scanner {
     adapter: Adapter,
@@ -123,32 +134,81 @@ impl Scanner {
     /// Returns all peripherals whose advertised name matches known StealthTech
     /// device name patterns (case-insensitive partial match).
     pub async fn scan(&self, duration: Duration) -> anyhow::Result<Vec<DiscoveredDevice>> {
-        info!(?duration, "Starting BLE scan for StealthTech devices");
+        self.scan_until_found(duration, duration).await
+    }
+
+    /// Scan for StealthTech devices for `window`. When no device shows in
+    /// that time, continue until the first device shows or until `limit`.
+    ///
+    /// The two times start with the scan. The longer scan costs time only
+    /// when the window gives no device. A `limit` that is not longer than
+    /// `window` gives the scan of [`Scanner::scan`].
+    pub async fn scan_until_found(
+        &self,
+        window: Duration,
+        limit: Duration,
+    ) -> anyhow::Result<Vec<DiscoveredDevice>> {
+        info!(?window, ?limit, "Starting BLE scan for StealthTech devices");
 
         self.adapter.start_scan(ScanFilter::default()).await?;
-        tokio::time::sleep(duration).await;
-        self.adapter.stop_scan().await?;
+        let devices = self.stealthtech_devices_after(window, limit).await;
 
-        let mut devices = Vec::new();
+        // Stop the scan on each path, also after an error.
+        let stopped = self.adapter.stop_scan().await;
+        let devices = devices?;
+        stopped?;
 
-        for peripheral in self.adapter.peripherals().await? {
-            if let Some(device) = discovered(peripheral).await
-                && ScanTarget::StealthTech.matches(&device)
-            {
-                info!(
-                    name = ?device.name,
-                    address = %device.address,
-                    rssi = ?device.rssi,
-                    "Found StealthTech device"
-                );
-                devices.push(device);
-            }
+        for device in &devices {
+            info!(
+                name = ?device.name,
+                address = %device.address,
+                rssi = ?device.rssi,
+                "Found StealthTech device"
+            );
         }
-
         if devices.is_empty() {
             warn!("No StealthTech devices found during scan");
         }
 
+        Ok(devices)
+    }
+
+    /// Let an active scan continue for `window`, then give the StealthTech
+    /// devices. With none, give the first one that shows before `limit`.
+    async fn stealthtech_devices_after(
+        &self,
+        window: Duration,
+        limit: Duration,
+    ) -> anyhow::Result<Vec<DiscoveredDevice>> {
+        let deadline = Instant::now() + limit;
+        tokio::time::sleep(window).await;
+        if limit <= window {
+            return self.known_stealthtech_devices().await;
+        }
+
+        // Subscribe before the list read, so that a device that shows between
+        // the two steps is in the list or in the events.
+        let mut events = self.adapter.events().await?;
+        let devices = self.known_stealthtech_devices().await?;
+        if !devices.is_empty() {
+            return Ok(devices);
+        }
+        let first = self
+            .await_target(ScanTarget::StealthTech, &mut events, deadline)
+            .await?;
+        Ok(first.into_iter().collect())
+    }
+
+    /// The StealthTech devices that the adapter knows.
+    async fn known_stealthtech_devices(&self) -> anyhow::Result<Vec<DiscoveredDevice>> {
+        let mut devices = Vec::new();
+        for peripheral in self.adapter.peripherals().await? {
+            if let Some(device) = discovered(peripheral).await
+                && ScanTarget::StealthTech.matches(&device)
+            {
+                devices.push(device);
+            }
+        }
         Ok(devices)
     }
 

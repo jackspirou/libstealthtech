@@ -14,7 +14,7 @@ use futures::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
-use libstealthtech_core::ble::scanner::DiscoveredDevice;
+use libstealthtech_core::ble::scanner::{DiscoveredDevice, SCAN_WINDOW, SEARCH_LIMIT};
 use libstealthtech_core::device::StealthTechDevice;
 use libstealthtech_core::protocol::characteristics::{
     LATEST_DSP_VERSION, LATEST_EQ_VERSION, LATEST_MCU_VERSION,
@@ -460,9 +460,12 @@ async fn scan_devices(State(state): State<AppState>) -> impl IntoResponse {
 }
 
 /// Scan for StealthTech devices, and keep the results for a later connect.
+///
+/// The scan continues after its window only when it found no device, and
+/// then it stops when the first device shows.
 async fn scan(state: AppState) -> axum::response::Response {
     let scanner = state.scanner.lock().await;
-    match scanner.scan(Duration::from_secs(5)).await {
+    match scanner.scan_until_found(SCAN_WINDOW, SEARCH_LIMIT).await {
         Ok(devices) => {
             let response: Vec<DiscoveredDeviceResponse> = devices
                 .iter()
@@ -486,13 +489,6 @@ async fn scan(state: AppState) -> axum::response::Response {
             .into_response(),
     }
 }
-
-/// Time limit of the search for a device that is not in the scan results.
-///
-/// The search stops when the device shows, so the limit costs time only when
-/// the device is absent. A measured center channel took from 2.4 s to 18.8 s
-/// to show, and it showed in 16 of 16 searches with a 20 s limit.
-const CONNECT_SEARCH_LIMIT: Duration = Duration::from_secs(20);
 
 /// Take the device with `address` for a connect.
 ///
@@ -519,7 +515,7 @@ async fn take_discovered(
 
     let scanner = state.scanner.lock().await;
     scanner
-        .find_stealthtech_by_address(address, CONNECT_SEARCH_LIMIT)
+        .find_stealthtech_by_address(address, SEARCH_LIMIT)
         .await
 }
 
@@ -539,7 +535,7 @@ async fn connect_device(
 async fn connect(state: AppState, address: String) -> axum::response::Response {
     // One connect or disconnect sequence at a time. A disconnect or a second
     // connect waits for this sequence, which includes the search of at most
-    // `CONNECT_SEARCH_LIMIT`.
+    // `SEARCH_LIMIT`.
     let mut session = state.session().await;
 
     if let Some(device) = session.device()

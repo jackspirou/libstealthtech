@@ -10,6 +10,8 @@ use libstealthtech_core::ble::gatt;
 use libstealthtech_core::ble::scanner::Scanner;
 use libstealthtech_core::protocol::characteristics::is_stealthtech_name;
 
+use crate::ScanTimes;
+
 #[derive(Subcommand)]
 pub enum SniffCommands {
     /// Scan for all nearby BLE devices (not just StealthTech).
@@ -63,16 +65,16 @@ pub enum SniffCommands {
     },
 }
 
-pub async fn run(command: SniffCommands, scan_timeout: u64) -> anyhow::Result<()> {
+pub async fn run(command: SniffCommands, times: ScanTimes) -> anyhow::Result<()> {
     match command {
         SniffCommands::ScanAll => {
             let scanner = Scanner::new().await?;
             println!(
                 "Scanning for ALL BLE devices for {} seconds...\n",
-                scan_timeout
+                times.window.as_secs()
             );
 
-            let devices = scanner.scan_all(Duration::from_secs(scan_timeout)).await?;
+            let devices = scanner.scan_all(times.window).await?;
 
             println!("{:<30} {:<20} {:<8}", "NAME", "ADDRESS", "RSSI");
             println!("{}", "─".repeat(60));
@@ -97,7 +99,7 @@ pub async fn run(command: SniffCommands, scan_timeout: u64) -> anyhow::Result<()
         }
 
         SniffCommands::Discover { json, address } => {
-            let (mut conn, name, addr) = connect_to_device(scan_timeout, address).await?;
+            let (mut conn, name, addr) = connect_to_device(times.limit, address).await?;
             let profile = gatt::discover_gatt_profile(&mut conn, name, addr).await?;
 
             gatt::print_gatt_profile(&profile);
@@ -113,7 +115,7 @@ pub async fn run(command: SniffCommands, scan_timeout: u64) -> anyhow::Result<()
         }
 
         SniffCommands::Monitor { address, log } => {
-            let (mut conn, _name, _addr) = connect_to_device(scan_timeout, address).await?;
+            let (mut conn, _name, _addr) = connect_to_device(times.limit, address).await?;
 
             let chars = conn.characteristics();
             let notifiable: Vec<_> = chars
@@ -201,7 +203,7 @@ pub async fn run(command: SniffCommands, scan_timeout: u64) -> anyhow::Result<()
         }
 
         SniffCommands::ReadAll { address } => {
-            let (mut conn, _name, _addr) = connect_to_device(scan_timeout, address).await?;
+            let (mut conn, _name, _addr) = connect_to_device(times.limit, address).await?;
 
             let chars = conn.characteristics();
             let readable: Vec<_> = chars
@@ -257,7 +259,7 @@ pub async fn run(command: SniffCommands, scan_timeout: u64) -> anyhow::Result<()
             uuid,
             data,
         } => {
-            let (mut conn, _name, _addr) = connect_to_device(scan_timeout, address).await?;
+            let (mut conn, _name, _addr) = connect_to_device(times.limit, address).await?;
 
             let target_uuid: uuid::Uuid = uuid.parse()?;
             let raw_data = hex::decode(&data)?;
@@ -282,12 +284,10 @@ pub async fn run(command: SniffCommands, scan_timeout: u64) -> anyhow::Result<()
 
 /// Scan for and connect to a StealthTech device.
 async fn connect_to_device(
-    scan_timeout: u64,
+    timeout: Duration,
     address: Option<String>,
 ) -> anyhow::Result<(Connection, Option<String>, String)> {
     let scanner = Scanner::new().await?;
-
-    let timeout = Duration::from_secs(scan_timeout);
 
     // The scan stops when the device shows. The timeout is the upper limit.
     let device = if let Some(ref addr) = address {
