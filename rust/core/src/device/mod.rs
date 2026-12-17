@@ -143,30 +143,22 @@ impl StealthTechDevice {
 
     /// Set the master volume (0-36).
     pub async fn set_volume(&mut self, volume: u8) -> anyhow::Result<()> {
-        self.send_command(Command::SetVolume(volume)).await?;
-        self.state.update(|s| s.volume = Some(volume));
-        Ok(())
+        self.send(Command::SetVolume(volume)).await
     }
 
     /// Mute or unmute the system.
     pub async fn set_mute(&mut self, muted: bool) -> anyhow::Result<()> {
-        self.send_command(Command::SetMute(muted)).await?;
-        self.state.update(|s| s.mute = Some(muted));
-        Ok(())
+        self.send(Command::SetMute(muted)).await
     }
 
     /// Set the audio input source.
     pub async fn set_input(&mut self, input: Input) -> anyhow::Result<()> {
-        self.send_command(Command::SetInput(input)).await?;
-        self.state.update(|s| s.input = Some(input));
-        Ok(())
+        self.send(Command::SetInput(input)).await
     }
 
     /// Set the sound preset/mode.
     pub async fn set_sound_mode(&mut self, mode: SoundMode) -> anyhow::Result<()> {
-        self.send_command(Command::SetSoundMode(mode)).await?;
-        self.state.update(|s| s.sound_mode = Some(mode));
-        Ok(())
+        self.send(Command::SetSoundMode(mode)).await
     }
 
     // ========================================================================
@@ -175,38 +167,27 @@ impl StealthTechDevice {
 
     /// Set bass level (0-20).
     pub async fn set_bass(&mut self, level: u8) -> anyhow::Result<()> {
-        self.send_command(Command::SetBass(level)).await?;
-        self.state.update(|s| s.bass = Some(level));
-        Ok(())
+        self.send(Command::SetBass(level)).await
     }
 
     /// Set treble level (0-20).
     pub async fn set_treble(&mut self, level: u8) -> anyhow::Result<()> {
-        self.send_command(Command::SetTreble(level)).await?;
-        self.state.update(|s| s.treble = Some(level));
-        Ok(())
+        self.send(Command::SetTreble(level)).await
     }
 
     /// Set center channel volume offset (0-30).
     pub async fn set_center_volume(&mut self, level: u8) -> anyhow::Result<()> {
-        self.send_command(Command::SetCenterVolume(level)).await?;
-        self.state.update(|s| s.center_volume = Some(level));
-        Ok(())
+        self.send(Command::SetCenterVolume(level)).await
     }
 
     /// Set L/R speaker balance (0-100, 50=center).
     pub async fn set_balance(&mut self, balance: u8) -> anyhow::Result<()> {
-        self.send_command(Command::SetBalance(balance)).await?;
-        self.state.update(|s| s.balance = Some(balance));
-        Ok(())
+        self.send(Command::SetBalance(balance)).await
     }
 
     /// Set rear channel volume (0-30).
     pub async fn set_rear_channel_volume(&mut self, level: u8) -> anyhow::Result<()> {
-        self.send_command(Command::SetRearChannelVolume(level))
-            .await?;
-        self.state.update(|s| s.rear_channel_volume = Some(level));
-        Ok(())
+        self.send(Command::SetRearChannelVolume(level)).await
     }
 
     // ========================================================================
@@ -215,9 +196,7 @@ impl StealthTechDevice {
 
     /// Toggle Quiet Couch Mode.
     pub async fn set_quiet_couch(&mut self, enabled: bool) -> anyhow::Result<()> {
-        self.send_command(Command::SetQuietCouch(enabled)).await?;
-        self.state.update(|s| s.quiet_couch = Some(enabled));
-        Ok(())
+        self.send(Command::SetQuietCouch(enabled)).await
     }
 
     // ========================================================================
@@ -226,23 +205,17 @@ impl StealthTechDevice {
 
     /// Set the fabric covering type for acoustic tuning (byte ID).
     pub async fn set_fabric(&mut self, fabric_id: u8) -> anyhow::Result<()> {
-        self.send_command(Command::SetFabric(fabric_id)).await?;
-        self.state.update(|s| s.fabric = Some(fabric_id));
-        Ok(())
+        self.send(Command::SetFabric(fabric_id)).await
     }
 
     /// Set the Sactionals configuration shape for surround calibration.
     pub async fn set_config_shape(&mut self, shape: ConfigShape) -> anyhow::Result<()> {
-        self.send_command(Command::SetConfigShape(shape)).await?;
-        self.state.update(|s| s.config_shape = Some(shape));
-        Ok(())
+        self.send(Command::SetConfigShape(shape)).await
     }
 
     /// Set the arm type.
     pub async fn set_arm_type(&mut self, arm_type: u8) -> anyhow::Result<()> {
-        self.send_command(Command::SetArmType(arm_type)).await?;
-        self.state.update(|s| s.arm_type = Some(arm_type));
-        Ok(())
+        self.send(Command::SetArmType(arm_type)).await
     }
 
     // ========================================================================
@@ -251,29 +224,27 @@ impl StealthTechDevice {
 
     /// Power on or enter standby.
     pub async fn set_power(&mut self, on: bool) -> anyhow::Result<()> {
-        self.send_command(Command::SetPower(on)).await?;
-        self.state.update(|s| s.power = Some(on));
-        Ok(())
+        self.send(Command::SetPower(on)).await
     }
 
     /// Send a play/pause command via Bluetooth media control.
     pub async fn set_play_pause(&mut self, value: u8) -> anyhow::Result<()> {
-        self.send_command(Command::SetPlayPause(value)).await
+        self.send(Command::SetPlayPause(value)).await
     }
 
     /// Send a skip track command via Bluetooth media control (0=forward, 1=back).
     pub async fn set_skip(&mut self, value: u8) -> anyhow::Result<()> {
-        self.send_command(Command::SetSkip(value)).await
+        self.send(Command::SetSkip(value)).await
     }
 
     /// Request a full device state refresh (responses arrive via notifications).
     pub async fn request_state(&mut self) -> anyhow::Result<()> {
-        self.send_command(Command::GetState).await
+        self.send(Command::GetState).await
     }
 
     /// Request firmware version info (response arrives via notification).
     pub async fn request_firmware_version(&mut self) -> anyhow::Result<()> {
-        self.send_command(Command::GetFirmwareVersion).await
+        self.send(Command::GetFirmwareVersion).await
     }
 
     /// Disconnect from the device.
@@ -360,13 +331,37 @@ impl StealthTechDevice {
         }
     }
 
-    /// Internal: send a command via BLE.
+    /// Send one command, then record its value in the state.
     ///
-    /// Writes are sent **without response** as confirmed by the protocol.
-    async fn send_command(&mut self, cmd: Command) -> anyhow::Result<()> {
-        let (uuid, packet) = cmd.encode_packet()?;
+    /// Each `set_` method is this call for one command. Writes are sent
+    /// **without response** as confirmed by the protocol.
+    pub async fn send(&mut self, command: Command) -> anyhow::Result<()> {
+        let (uuid, packet) = command.encode_packet()?;
         self.connection
             .write_to(uuid, &packet, WriteType::WithoutResponse)
-            .await
+            .await?;
+
+        self.state.update(|s| match command {
+            Command::SetVolume(level) => s.volume = Some(level),
+            Command::SetBass(level) => s.bass = Some(level),
+            Command::SetTreble(level) => s.treble = Some(level),
+            Command::SetCenterVolume(level) => s.center_volume = Some(level),
+            Command::SetRearChannelVolume(level) => s.rear_channel_volume = Some(level),
+            Command::SetBalance(balance) => s.balance = Some(balance),
+            Command::SetMute(muted) => s.mute = Some(muted),
+            Command::SetQuietCouch(enabled) => s.quiet_couch = Some(enabled),
+            Command::SetInput(input) => s.input = Some(input),
+            Command::SetSoundMode(mode) => s.sound_mode = Some(mode),
+            Command::SetPower(on) => s.power = Some(on),
+            Command::SetFabric(fabric_id) => s.fabric = Some(fabric_id),
+            Command::SetConfigShape(shape) => s.config_shape = Some(shape),
+            Command::SetArmType(arm_type) => s.arm_type = Some(arm_type),
+            // A media command and a request change no state value.
+            Command::SetPlayPause(_)
+            | Command::SetSkip(_)
+            | Command::GetState
+            | Command::GetFirmwareVersion => {}
+        });
+        Ok(())
     }
 }

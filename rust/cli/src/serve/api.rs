@@ -19,7 +19,9 @@ use libstealthtech_core::device::StealthTechDevice;
 use libstealthtech_core::protocol::characteristics::{
     LATEST_DSP_VERSION, LATEST_EQ_VERSION, LATEST_MCU_VERSION,
 };
-use libstealthtech_core::protocol::commands::{ConfigShape, Input, Response, SoundMode};
+use libstealthtech_core::protocol::commands::{
+    ActionValue, Command, ConfigShape, Input, Response, SoundMode,
+};
 use uuid::Uuid;
 
 use super::state::{AppState, DeviceView};
@@ -284,6 +286,39 @@ struct ShapeRequest {
     value: String,
 }
 
+/// A list of control actions for one request.
+#[derive(Deserialize)]
+struct ActionsRequest {
+    actions: Vec<ActionRequest>,
+}
+
+/// One control action: an action name of [`Command::from_action`] and its
+/// value.
+#[derive(Deserialize)]
+struct ActionRequest {
+    action: String,
+    value: ActionValueRequest,
+}
+
+/// The JSON value of an action: a number, `true` or `false`, or a name.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ActionValueRequest {
+    Level(u8),
+    Switch(bool),
+    Name(String),
+}
+
+impl ActionValueRequest {
+    fn as_action_value(&self) -> ActionValue<'_> {
+        match self {
+            Self::Level(level) => ActionValue::Level(*level),
+            Self::Switch(on) => ActionValue::Switch(*on),
+            Self::Name(name) => ActionValue::Name(name),
+        }
+    }
+}
+
 // ============================================================================
 // Routes
 // ============================================================================
@@ -309,6 +344,7 @@ pub fn routes() -> Router<AppState> {
         .route("/config-shape", post(set_config_shape))
         .route("/play-pause", post(set_play_pause))
         .route("/skip", post(set_skip))
+        .route("/actions", post(apply_actions))
 }
 
 // ============================================================================
@@ -639,6 +675,63 @@ async fn set_skip(
     with_device(&state, async |device| device.set_skip(payload.value).await).await
 }
 
+/// The largest list of actions for one request. A sound profile has 8.
+///
+/// The limit keeps one request from a long hold of the device session.
+const MAX_ACTIONS: usize = 16;
+
+/// The commands for a list of actions, in the order of the list.
+///
+/// One action that is not valid makes the full list not valid, so the
+/// device gets each write of a list or no write.
+fn commands_for(actions: &[ActionRequest]) -> anyhow::Result<Vec<Command>> {
+    if actions.len() > MAX_ACTIONS {
+        anyhow::bail!(
+            "Too many actions: {}. The limit is {MAX_ACTIONS}.",
+            actions.len()
+        );
+    }
+    actions
+        .iter()
+        .map(|request| {
+            let command = Command::from_action(&request.action, request.value.as_action_value())?;
+            // The encoding checks the range of a level.
+            command.encode_packet()?;
+            Ok(command)
+        })
+        .collect()
+}
+
+/// POST /api/actions -- apply a list of control actions in order.
+///
+/// The page sends a sound profile as one list, not as one request for each
+/// control. The list is checked in full before the first write. The writes
+/// use one device session, so no other request comes between them, and they
+/// stop at the first write that fails.
+async fn apply_actions(
+    State(state): State<AppState>,
+    Json(payload): Json<ActionsRequest>,
+) -> impl IntoResponse {
+    let commands = match commands_for(&payload.actions) {
+        Ok(commands) => commands,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": format!("{e}") })),
+            )
+                .into_response();
+        }
+    };
+
+    with_device(&state, async |device| {
+        for command in commands {
+            device.send(command).await?;
+        }
+        Ok(())
+    })
+    .await
+}
+
 // ============================================================================
 // Helper
 // ============================================================================
@@ -782,6 +875,43 @@ mod tests {
                     "firmware": null,
                 },
             })
+        );
+    }
+
+    #[test]
+    fn a_list_of_actions_gives_each_command_in_order_or_no_command() {
+        let commands = |actions: serde_json::Value| {
+            let request: ActionsRequest =
+                serde_json::from_value(serde_json::json!({ "actions": actions })).unwrap();
+            commands_for(&request.actions).map_err(|e| e.to_string())
+        };
+        let volume = serde_json::json!({ "action": "volume", "value": 20 });
+
+        assert_eq!(
+            commands(serde_json::json!([
+                { "action": "input", "value": "aux" },
+                { "action": "mode", "value": "music" },
+                volume,
+                { "action": "mute", "value": true },
+            ])),
+            Ok(vec![
+                Command::SetInput(Input::Aux),
+                Command::SetSoundMode(SoundMode::Music),
+                Command::SetVolume(20),
+                Command::SetMute(true),
+            ])
+        );
+        assert_eq!(
+            commands(serde_json::json!([volume, { "action": "warp", "value": 1 }])),
+            Err("Unknown action: warp".to_string())
+        );
+        assert_eq!(
+            commands(serde_json::json!([volume, { "action": "bass", "value": 21 }])),
+            Err("Value out of range: 21 not in [0, 20]".to_string())
+        );
+        assert_eq!(
+            commands(serde_json::Value::Array(vec![volume; 17])),
+            Err("Too many actions: 17. The limit is 16.".to_string())
         );
     }
 

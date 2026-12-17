@@ -79,6 +79,16 @@
         return apiPost(endpoint, { value: value });
     }
 
+    // One request for a list of [action, value] pairs. The server applies
+    // them in order.
+    function sendAll(actions) {
+        return apiPost("/api/actions", {
+            actions: actions.map(function (a) {
+                return { action: a[0], value: a[1] };
+            }),
+        });
+    }
+
     // ---------- Connection state ----------
 
     var connected = false;
@@ -337,5 +347,6 @@
         isConnected: isConnected,
         disconnect: disconnect,
         send: send,
+        sendAll: sendAll,
     });
 })();

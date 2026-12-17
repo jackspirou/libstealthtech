@@ -1232,47 +1232,33 @@
 
     function stale() { return gen !== _profileGeneration; }
 
-    var chain = Promise.resolve();
+    // The commands of the profile, in the order of the writes
+    var actions = [];
+    if (profile.input) actions.push(["input", profile.input]);
+    actions.push(["mode", mode]);
+    if (profile.volume != null) actions.push(["volume", profile.volume]);
+    actions.push(
+      ["bass", profile.bass],
+      ["treble", profile.treble],
+      ["balance", profile.balance],
+      ["center-volume", profile.centerVolume],
+      ["rear-volume", profile.rearVolume],
+    );
 
-    if (profile.input) {
-      chain = chain.then(function () {
-        if (stale()) return;
-        return t.send("input", profile.input);
-      });
-    }
-    chain = chain.then(function () {
-      if (stale()) return;
-      return t.send("mode", mode);
-    });
+    // One step for the full list when the transport can send a list. If
+    // not, one step for each command. A newer profile stops the later steps.
+    var steps = t.sendAll
+      ? [function () { return t.sendAll(actions); }]
+      : actions.map(function (a) {
+          return function () { return t.send(a[0], a[1]); };
+        });
 
-    if (profile.volume != null) {
-      chain = chain.then(function () {
-        if (stale()) return;
-        return t.send("volume", profile.volume);
-      });
-    }
-
-    chain
-      .then(function () {
-        if (stale()) return;
-        return t.send("bass", profile.bass);
-      })
-      .then(function () {
-        if (stale()) return;
-        return t.send("treble", profile.treble);
-      })
-      .then(function () {
-        if (stale()) return;
-        return t.send("balance", profile.balance);
-      })
-      .then(function () {
-        if (stale()) return;
-        return t.send("center-volume", profile.centerVolume);
-      })
-      .then(function () {
-        if (stale()) return;
-        return t.send("rear-volume", profile.rearVolume);
-      })
+    steps
+      .reduce(function (chain, step) {
+        return chain.then(function () {
+          if (!stale()) return step();
+        });
+      }, Promise.resolve())
       .then(function () {
         if (stale()) return;
 
