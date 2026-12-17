@@ -607,8 +607,6 @@
       }
     }
 
-    updateSaveRowVisibility();
-
     // Capture default profile during initialization (connect); after that, only autoUpdateActiveProfile can update it
     if (!_defaultInitialized && !applyingProfile) {
       defaultProfile = buildProfileFromSliders();
@@ -844,8 +842,6 @@
       // Optimistic update
       selectButton(modeButtons, wasActive ? null : btn);
 
-      updateSaveRowVisibility();
-
       var t = getActiveTransport();
       if (!t || !t.send) return;
 
@@ -858,7 +854,6 @@
         })
         .catch(function (e) {
           selectButton(modeButtons, prevActive);
-          updateSaveRowVisibility();
           showError("Failed to set mode: " + e.message);
         });
     });
@@ -1000,11 +995,6 @@
     activeProfileName = name;
     if (name) localStorage.setItem(ACTIVE_PROFILE_KEY, name);
     else localStorage.removeItem(ACTIVE_PROFILE_KEY);
-  }
-
-  function updateSaveRowVisibility() {
-    if (!newProfileBtn) return;
-    newProfileBtn.style.display = "";
   }
 
   var _autoSaveToastTimer = null;
@@ -1209,8 +1199,6 @@
       profileButtonsContainer.appendChild(wrap);
       profileButtons.push(btn);
     });
-
-    updateSaveRowVisibility();
   }
 
   function buildProfileFromSliders() {
@@ -1958,7 +1946,6 @@
       profilesText = null;
       saveActiveProfileName(null);
       renderProfiles();
-      updateSaveRowVisibility();
     },
     resetAll: function () {
       StealthTech.resetLayout();
