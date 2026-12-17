@@ -11,6 +11,16 @@ use rust_embed::Embed;
 #[folder = "../../docs/"]
 struct DocFiles;
 
+/// The file name of the stylesheet of the documentation pages, in the
+/// directory of the pages.
+pub const STYLESHEET_FILE: &str = "docs.css";
+
+/// The stylesheet of the documentation pages.
+///
+/// Only these pages load it, after the stylesheet of the app, which gives
+/// the variables, the theme, and the header.
+pub const STYLESHEET: &str = include_str!("docs.css");
+
 /// Metadata for a single documentation page.
 struct DocMeta {
     slug: &'static str,
@@ -85,6 +95,7 @@ fn doc_page_html(slug: &str, title: &str, description: &str, body: &str) -> Stri
     <meta property="og:url" content="https://stealthtech.app/docs/{slug}.html">
     <meta property="og:site_name" content="StealthTech">
     <link rel="stylesheet" href="../style.css">
+    <link rel="stylesheet" href="{stylesheet}">
     <link rel="icon" href="../favicon.svg" type="image/svg+xml">
     <meta name="theme-color" content="#0071e3" media="(prefers-color-scheme: light)">
     <meta name="theme-color" content="#0a84ff" media="(prefers-color-scheme: dark)">
@@ -130,6 +141,7 @@ fn doc_page_html(slug: &str, title: &str, description: &str, body: &str) -> Stri
         title = title,
         description = description,
         slug = slug,
+        stylesheet = STYLESHEET_FILE,
         body = body,
     )
 }
@@ -188,6 +200,7 @@ pub fn render_index() -> String {
     <meta property="og:url" content="https://stealthtech.app/docs/">
     <meta property="og:site_name" content="StealthTech">
     <link rel="stylesheet" href="../style.css">
+    <link rel="stylesheet" href="{stylesheet}">
     <link rel="icon" href="../favicon.svg" type="image/svg+xml">
     <meta name="theme-color" content="#0071e3" media="(prefers-color-scheme: light)">
     <meta name="theme-color" content="#0a84ff" media="(prefers-color-scheme: dark)">
@@ -230,6 +243,7 @@ pub fn render_index() -> String {
     </script>
 </body>
 </html>"##,
+        stylesheet = STYLESHEET_FILE,
         cards = cards,
     )
 }

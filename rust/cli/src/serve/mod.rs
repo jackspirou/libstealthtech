@@ -98,6 +98,9 @@ pub fn export(output: &Path) -> anyhow::Result<()> {
     std::fs::write(docs_dir.join("index.html"), docs::render_index())?;
     println!("  docs/index.html");
 
+    std::fs::write(docs_dir.join(docs::STYLESHEET_FILE), docs::STYLESHEET)?;
+    println!("  docs/{}", docs::STYLESHEET_FILE);
+
     // Overwrite sitemap with version that includes doc pages
     std::fs::write(output.join("sitemap.xml"), docs::generate_sitemap())?;
     println!("  sitemap.xml (updated with docs)");
@@ -105,4 +108,58 @@ pub fn export(output: &Path) -> anyhow::Result<()> {
     println!("\nExported to: {}", output.display());
     println!("Open index.html in Chrome to use Web Bluetooth mode.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// The exported site, in a directory that exists only during one test.
+    struct Site(PathBuf);
+
+    impl Site {
+        fn export(test: &str) -> Self {
+            let name = format!("stealthtech-export-{}-{test}", std::process::id());
+            let directory = std::env::temp_dir().join(name);
+            let _ = std::fs::remove_dir_all(&directory);
+            export(&directory).unwrap();
+            Self(directory)
+        }
+
+        fn text(&self, file: &str) -> String {
+            std::fs::read_to_string(self.0.join(file))
+                .unwrap_or_else(|error| panic!("{file}: {error}"))
+        }
+    }
+
+    impl Drop for Site {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The `href` of each stylesheet that a page links.
+    fn stylesheets(page: &str) -> Vec<&str> {
+        page.split(r#"<link rel="stylesheet" href=""#)
+            .skip(1)
+            .map(|rest| rest.split('"').next().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn only_the_doc_pages_load_the_doc_stylesheet() {
+        let site = Site::export("doc-stylesheet");
+
+        assert_eq!(stylesheets(&site.text("index.html")), ["style.css"]);
+        for page in ["docs/index.html", "docs/protocol-mapping.html"] {
+            assert_eq!(
+                stylesheets(&site.text(page)),
+                ["../style.css", "docs.css"],
+                "{page}"
+            );
+        }
+        assert!(site.text("docs/docs.css").contains(".doc-content"));
+        assert!(!site.text("style.css").contains(".doc-"));
+    }
 }
