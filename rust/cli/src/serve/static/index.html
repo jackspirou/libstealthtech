@@ -2,17 +2,36 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <!-- Google tag (gtag.js). Only the exported site has analytics: the page
-         of the local server defines no gtag and makes no request to Google.
+    <!-- Google tag (gtag.js). The exported site has analytics. The page of
+         the local server has analytics only with data-analytics="local" on
+         its html element. `stealthtech serve` adds that mark, but not with
+         --no-analytics or DO_NOT_TRACK. With no mark, the page defines no
+         gtag and makes no request to Google.
+         The events of the local page have the label "local", a fixed page
+         location, and no referrer, so they do not have the address of the
+         page. The browser still names the origin of the page in the headers
+         of each request to Google.
          The tag script loads after the page. Until then, each event stays in
          dataLayer. -->
     <script>
-      if (document.documentElement.hasAttribute("data-export")) {
+      (function () {
+        var root = document.documentElement;
+        var local = root.getAttribute("data-analytics") === "local";
+        if (!local && !root.hasAttribute("data-export")) return;
+
         window.dataLayer = window.dataLayer || [];
         window.gtag = function(){dataLayer.push(arguments);};
         gtag('js', new Date());
 
-        gtag('config', 'G-S8RFN5QZJH');
+        if (local) {
+          gtag('config', 'G-S8RFN5QZJH', {
+            app_source: 'local',
+            page_location: 'http://localhost/',
+            page_referrer: ''
+          });
+        } else {
+          gtag('config', 'G-S8RFN5QZJH');
+        }
 
         window.addEventListener('load', function () {
           var tag = document.createElement('script');
@@ -20,7 +39,7 @@
           tag.src = 'https://www.googletagmanager.com/gtag/js?id=G-S8RFN5QZJH';
           document.head.appendChild(tag);
         });
-      }
+      })();
     </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Control Your Lovesac Sactionals StealthTech Sound + Charge From Your Phone</title>

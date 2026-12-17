@@ -109,6 +109,11 @@ enum Commands {
         /// Port to listen on.
         #[arg(long, default_value = "3000")]
         port: u16,
+
+        /// Send no analytics from the page. `DO_NOT_TRACK=1` in the
+        /// environment does the same.
+        #[arg(long)]
+        no_analytics: bool,
     },
 
     /// Export static Web Bluetooth UI files (no `stealthtech serve` needed).
@@ -306,8 +311,8 @@ async fn main() -> anyhow::Result<()> {
             sniff::run(command, ScanTimes::new(cli.scan_timeout)).await?;
         }
 
-        Commands::Serve { port } => {
-            serve::run(port).await?;
+        Commands::Serve { port, no_analytics } => {
+            serve::run(port, serve::Analytics::of_process(no_analytics)).await?;
         }
 
         Commands::Export { output } => {

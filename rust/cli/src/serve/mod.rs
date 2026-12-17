@@ -3,6 +3,7 @@
 //! Provides a REST API for device control, a WebSocket endpoint for
 //! real-time BLE notification streaming, and an embedded SPA web UI.
 
+mod analytics;
 mod api;
 mod docs;
 mod embed;
@@ -17,31 +18,37 @@ use axum::http::{HeaderMap, Uri};
 use axum::response::{IntoResponse, Response};
 use sha2::{Digest, Sha256};
 
+pub use analytics::Analytics;
+
 /// Start the web server on the given port.
 ///
 /// This is the entry point for the `stealthtech serve` subcommand.
-pub async fn run(port: u16) -> anyhow::Result<()> {
+pub async fn run(port: u16, analytics: Analytics) -> anyhow::Result<()> {
     let state = state::AppState::new().await?;
     tokio::spawn(api::watch_link(state.clone()));
 
+    let page = embed::Page::new(analytics)?;
     let app = Router::new()
         .nest("/api", api::routes())
         .route("/ws", axum::routing::get(ws::handler))
-        .fallback(site_handler)
+        .fallback(move |uri: Uri, headers: HeaderMap| site_handler(page, uri, headers))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", port)).await?;
     println!("StealthTech web UI: http://localhost:{}", port);
+    println!("{}", analytics.notice());
     axum::serve(listener, app).await?;
     Ok(())
 }
 
-/// Each path that is not a path of the API: a documentation page or an
-/// embedded file of the web UI.
-async fn site_handler(uri: Uri, headers: HeaderMap) -> Response {
+/// Each path that is not a path of the API: a documentation page, the app
+/// page, or an embedded file of the web UI.
+async fn site_handler(page: embed::Page, uri: Uri, headers: HeaderMap) -> Response {
     match docs::response(uri.path()) {
         Some(response) => response,
-        None => embed::static_handler(uri, headers).await.into_response(),
+        None => embed::static_handler(&page, uri, headers)
+            .await
+            .into_response(),
     }
 }
 
@@ -293,7 +300,8 @@ mod tests {
     }
 
     async fn get(path: &str) -> Response {
-        site_handler(path.parse().unwrap(), HeaderMap::new()).await
+        let page = embed::Page::new(Analytics::Off).unwrap();
+        site_handler(page, path.parse().unwrap(), HeaderMap::new()).await
     }
 
     async fn text(response: Response) -> String {

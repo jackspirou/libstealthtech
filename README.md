@@ -83,6 +83,20 @@ cargo build --release
 ./target/release/stealthtech power off       # Enter standby
 ```
 
+### Web remote
+
+```bash
+# Control your system from a browser at http://localhost:3000
+./target/release/stealthtech serve
+```
+
+The page of this server sends usage events to Google Analytics with the label
+`local`. An event tells which control you used and its value. Some events have
+the name of the device or the name of a sound profile. No event has the address
+of the page, but the browser gives that address to Google in the headers of its
+requests. To send nothing, use `--no-analytics` or set `DO_NOT_TRACK=1`.
+[GOOGLE_ANALYTICS.md](GOOGLE_ANALYTICS.md) lists each event.
+
 ### Reverse engineering tools
 
 ```bash

@@ -2,9 +2,21 @@
 
 **Property ID:** `G-S8RFN5QZJH`
 **Tag location:** `rust/cli/src/serve/static/index.html` (in `<head>`, after the charset)
-**Where it runs:** only on the exported site (`stealthtech export`, the public website). The page that `stealthtech serve` gives defines no `gtag` function and makes no request to Google, so `trackEvent` does nothing there. The exported site has only the Web Bluetooth mode. Thus new data has no `transport_switch` event, and `transport` is always `bluetooth`.
+**Where it runs:** on the exported site (`stealthtech export`, the public website) and on the page that `stealthtech serve` gives. [Local server](#local-server) gives the label of the local page and the settings that turn its analytics off. The exported site has only the Web Bluetooth mode. Thus each `transport_switch` event and each `transport` value of `server` comes from a local page.
 **Load time:** the tag script (`gtag.js`) loads after the page `load` event. Each event before that stays in `dataLayer`, and the tag sends it when it loads.
 **Tracking code:** `rust/cli/src/serve/static/shared.js` — all events use a `trackEvent(name, params)` wrapper around `gtag("event", ...)`. The other page scripts in that directory send their events through this wrapper.
+
+---
+
+## Local server
+
+`stealthtech serve` adds `data-analytics="local"` to the `<html>` element of its page. The tag block in `index.html` starts analytics on the local page only for this mark. `rust/cli/src/serve/analytics.rs` owns the setting.
+
+- **Label:** each event of the local page has the parameter `app_source` with the value `local`. The exported site does not send this parameter.
+- **Page location:** the local page sends the fixed page location `http://localhost/` and an empty referrer. Thus no event has the host name or the IP address that the user opened.
+- **Request headers:** the browser puts the origin of the page (scheme, host, and port) in the `Origin` and `Referer` headers of its requests to Google. The page cannot remove these headers.
+- **Opt-out:** `--no-analytics` turns analytics off. `DO_NOT_TRACK` in the environment does the same for each value but an empty value, `0`, and `false`. The server then sends the page with no mark. That page defines no `gtag` function and makes no request to Google, so `trackEvent` does nothing.
+- **Start-up line:** the server prints whether analytics is on, and how to turn it off.
 
 ---
 
@@ -86,6 +98,7 @@ Register these at **Admin > Data Display > Custom Definitions > Create custom di
 | Card Collapsed | Event | `collapsed` | Whether the card was collapsed (true) or expanded (false) |
 | Theme | Event | `theme` | Selected theme (auto, light, dark) |
 | Times Dismissed | Event | `times_dismissed` | Number of times the user has dismissed the Ko-fi tip |
+| App Source | Event | `app_source` | `local` for the page of `stealthtech serve`. The exported site does not send it, so its events show `(not set)` |
 
 ### Custom Metrics
 
@@ -220,7 +233,7 @@ Mark these at **Admin > Data Display > Events** by toggling **Mark as key event*
 
 To enable GA4 DebugView for real-time parameter inspection:
 
-1. Temporarily change the `config` line in `index.html`, then export the site:
+1. Temporarily add `debug_mode: true` to a `config` call in `index.html`, then build. The page has one call for the exported site and one for the local server. For the exported site:
    ```js
    gtag('config', 'G-S8RFN5QZJH', { debug_mode: true });
    ```
