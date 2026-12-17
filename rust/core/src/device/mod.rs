@@ -1,11 +1,12 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use btleplug::api::WriteType;
+use btleplug::api::{CharPropFlags, Characteristic, WriteType};
 use tracing::{info, warn};
 
 use crate::ble::connection::{Connection, ConnectionConfig};
 use crate::ble::scanner::DiscoveredDevice;
 use libstealthtech_protocol::DeviceState;
+use libstealthtech_protocol::characteristics::CHAR_UPSTREAM;
 use libstealthtech_protocol::commands::*;
 
 /// The last known state of one device, shared by its writers and readers.
@@ -280,66 +281,29 @@ impl StealthTechDevice {
         self.connection.disconnect().await
     }
 
-    /// Subscribe to all notifiable characteristics and return the notification stream.
+    /// Subscribe to the UpStream characteristic and return the notification stream.
     ///
-    /// Unlike `monitor_notifications()`, this returns the stream for external consumption
-    /// (e.g., by the web server's WebSocket handler).
+    /// The device sends each status and version notification on UpStream, so
+    /// a control session needs no other subscription. Unlike
+    /// `monitor_notifications()`, this returns the stream for external
+    /// consumption (e.g., by the web server's WebSocket handler).
     pub async fn start_notifications(
         &mut self,
     ) -> anyhow::Result<
         std::pin::Pin<Box<dyn futures::Stream<Item = btleplug::api::ValueNotification> + Send>>,
     > {
-        let chars = self.connection.characteristics();
-        let notifiable: Vec<_> = chars
-            .iter()
-            .filter(|c| {
-                c.properties.contains(btleplug::api::CharPropFlags::NOTIFY)
-                    || c.properties
-                        .contains(btleplug::api::CharPropFlags::INDICATE)
-            })
-            .collect();
-
-        info!(
-            count = notifiable.len(),
-            "Subscribing to notifiable characteristics"
-        );
-
-        for char in &notifiable {
-            if let Err(e) = self.connection.subscribe(char).await {
-                warn!(uuid = %char.uuid, error = %e, "Failed to subscribe");
-            }
-        }
-
+        self.subscribe(|c| c.uuid == CHAR_UPSTREAM).await;
         self.connection.notifications().await
     }
 
     /// Subscribe to all notifiable characteristics and log traffic.
     ///
-    /// This subscribes to the UpStream characteristic and logs all incoming
-    /// notifications, decoding them into typed responses where possible.
+    /// This logs all incoming notifications, decoding them into typed
+    /// responses where possible.
     pub async fn monitor_notifications(&mut self) -> anyhow::Result<()> {
         use futures::StreamExt;
 
-        let chars = self.connection.characteristics();
-        let notifiable: Vec<_> = chars
-            .iter()
-            .filter(|c| {
-                c.properties.contains(btleplug::api::CharPropFlags::NOTIFY)
-                    || c.properties
-                        .contains(btleplug::api::CharPropFlags::INDICATE)
-            })
-            .collect();
-
-        info!(
-            count = notifiable.len(),
-            "Subscribing to notifiable characteristics"
-        );
-
-        for char in &notifiable {
-            if let Err(e) = self.connection.subscribe(char).await {
-                warn!(uuid = %char.uuid, error = %e, "Failed to subscribe");
-            }
-        }
+        self.subscribe(|_| true).await;
 
         let mut stream = self.connection.notifications().await?;
 
@@ -367,6 +331,33 @@ impl StealthTechDevice {
         }
 
         Ok(())
+    }
+
+    /// Subscribe to each characteristic that can notify or indicate and that
+    /// `wanted` accepts.
+    ///
+    /// A subscription that fails is a warning, and the others continue.
+    async fn subscribe(&self, wanted: impl Fn(&Characteristic) -> bool) {
+        let chars = self.connection.characteristics();
+        let notifiable: Vec<_> = chars
+            .iter()
+            .filter(|c| {
+                c.properties
+                    .intersects(CharPropFlags::NOTIFY | CharPropFlags::INDICATE)
+                    && wanted(c)
+            })
+            .collect();
+
+        info!(
+            count = notifiable.len(),
+            "Subscribing to notifiable characteristics"
+        );
+
+        for char in notifiable {
+            if let Err(e) = self.connection.subscribe(char).await {
+                warn!(uuid = %char.uuid, error = %e, "Failed to subscribe");
+            }
+        }
     }
 
     /// Internal: send a command via BLE.
