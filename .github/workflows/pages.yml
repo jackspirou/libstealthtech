@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
 
@@ -63,6 +63,20 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
 
+      # The artifact list of the run can be incomplete for a short time after
+      # the upload, so a failed attempt gets one more attempt after 30 s. The
+      # deploy job of the CI workflow has the same steps, and its comment
+      # gives the cause.
       - name: Deploy to GitHub Pages
         id: deployment
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+
+      - name: Wait for the artifact list
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 30
+
+      - name: Deploy to GitHub Pages (second attempt)
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v5
