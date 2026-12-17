@@ -14,6 +14,6 @@ self.addEventListener("activate", (event) => {
             .then((old) => Promise.all(old.map((name) => caches.delete(name))))
             .then(() => self.registration.unregister())
             .then(() => self.clients.matchAll({ type: "window" }))
-            .then((pages) => pages.forEach((page) => page.navigate(page.url))),
+            .then((pages) => Promise.all(pages.map((page) => page.navigate(page.url)))),
     );
 });
