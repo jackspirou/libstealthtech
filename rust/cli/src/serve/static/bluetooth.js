@@ -436,7 +436,7 @@ function onNotification(event) {
     try {
         const decoded = state.apply_notification(value);
 
-        // Build a state object from the WASM state for the shared updateUI
+        // Build a state object from the WASM state for the shared UI
         const uiState = {
             volume: state.volume(),
             bass: state.bass(),
@@ -454,7 +454,7 @@ function onNotification(event) {
             firmware: firmwareStatus(),
         };
         if (ST.isActiveTransport("bluetooth")) {
-            ST.updateUI(uiState);
+            ST.queueUpdate(uiState);
         }
 
         // Update stored device details only when firmware/subwoofer actually change

@@ -45,6 +45,37 @@
   var profileButtonsContainer = $("#profile-buttons");
   var newProfileBtn = $("#new-profile-btn");
   var profileEmpty = $("#profile-empty");
+  // renderProfiles() makes these buttons and owns the list
+  var profileButtons = [];
+
+  // Button groups. The page has these from the start, so the lists are constant.
+  var inputButtons = $$("[data-input]");
+  var modeButtons = $$(".btn-option[data-mode]");
+  var shapeButtons = $$("[data-shape]");
+  var mediaButtons = [
+    { el: $("#play-pause-btn"), action: "play-pause", value: 1, label: "Play/Pause" },
+    { el: $("#skip-fwd-btn"), action: "skip", value: 0, label: "Skip forward" },
+    { el: $("#skip-back-btn"), action: "skip", value: 1, label: "Skip back" },
+  ];
+
+  // The saved device row and the "or" divider of each transport
+  var savedDeviceRows = [$("#server-saved-device"), $("#bt-saved-device")];
+  var scanDividers = [$("#server-scan-divider"), $("#bt-scan-divider")];
+
+  // The button of a group that shows as selected, or null
+  function activeButton(buttons) {
+    for (var i = 0; i < buttons.length; i++) {
+      if (buttons[i].classList.contains("active")) return buttons[i];
+    }
+    return null;
+  }
+
+  // Show one button of a group as selected. With null, no button is selected.
+  function selectButton(buttons, selected) {
+    buttons.forEach(function (btn) {
+      btn.classList.toggle("active", btn === selected);
+    });
+  }
 
   // ---------- Percentage display helper ----------
 
@@ -335,25 +366,15 @@
     Object.keys(toggles).forEach(function (key) {
       toggles[key].el.disabled = key === "power" ? !powerEnabled : !enabled;
     });
-    $$("[data-input]").forEach(function (btn) {
-      btn.disabled = !enabled;
-    });
-    $$(".btn-option[data-mode]").forEach(function (btn) {
-      btn.disabled = !enabled;
-    });
-    $$(".profile-btn-wrap .btn-option").forEach(function (btn) {
-      btn.disabled = !enabled;
+    [inputButtons, modeButtons, shapeButtons, profileButtons].forEach(function (buttons) {
+      buttons.forEach(function (btn) {
+        btn.disabled = !enabled;
+      });
     });
     if (newProfileBtn) newProfileBtn.disabled = !enabled;
-    $$("[data-shape]").forEach(function (btn) {
-      btn.disabled = !enabled;
+    mediaButtons.forEach(function (cfg) {
+      if (cfg.el) cfg.el.disabled = !enabled;
     });
-    var mediaBtn = $("#play-pause-btn");
-    if (mediaBtn) mediaBtn.disabled = !enabled;
-    var skipFwd = $("#skip-fwd-btn");
-    if (skipFwd) skipFwd.disabled = !enabled;
-    var skipBack = $("#skip-back-btn");
-    if (skipBack) skipBack.disabled = !enabled;
   }
 
   // Start with controls disabled
@@ -442,14 +463,9 @@
       if (srvConnectionControls) srvConnectionControls.style.display = "none";
 
       // Hide saved device rows, labels, and "or" dividers while connected
-      var ssd = $("#server-saved-device");
-      var sod = $("#server-scan-divider");
-      var bsd = $("#bt-saved-device");
-      var bod = $("#bt-scan-divider");
-      if (ssd) ssd.style.display = "none";
-      if (sod) sod.style.display = "none";
-      if (bsd) bsd.style.display = "none";
-      if (bod) bod.style.display = "none";
+      savedDeviceRows.concat(scanDividers).forEach(function (el) {
+        if (el) el.style.display = "none";
+      });
 
       // Set device name in the connected panel
       if (connDeviceName) connDeviceName.textContent = name || "StealthTech Device";
@@ -485,15 +501,22 @@
     }
   }
 
-  function updateUI(state) {
-    if (!state) return;
+  var sliderStateKeys = {
+    volume: "volume",
+    bass: "bass",
+    treble: "treble",
+    "center-volume": "center_volume",
+    "rear-volume": "rear_channel_volume",
+    balance: "balance",
+  };
 
+  // Show the connection, the power state, and the enabled state of the
+  // controls. These always apply at once: the control handlers read them, and
+  // a power-off report is authoritative also during a profile transition.
+  function showStatus(state) {
     if (state.connected != null) {
       showConnection(!!state.connected, state.connected ? state.name || null : null);
     }
-
-    // Device-level toggles — always apply, even during profile transitions.
-    // A power-off notification is authoritative and must never be suppressed.
     if (state.power != null) {
       toggles.power.el.classList.toggle("active", !!state.power);
       toggles.power.el.setAttribute("aria-pressed", state.power);
@@ -501,84 +524,120 @@
       if (deviceConnected === true) devicePoweredOn = !!state.power;
     }
     applyControlState();
-    if (state.mute != null) {
-      toggles.mute.el.classList.toggle("active", !!state.mute);
-      toggles.mute.el.setAttribute("aria-pressed", state.mute);
-    }
-    if (state.quiet_couch != null) {
-      toggles.quietCouch.el.classList.toggle("active", !!state.quiet_couch);
-      toggles.quietCouch.el.setAttribute("aria-pressed", state.quiet_couch);
-    }
+  }
 
-    // Skip EQ/slider/button updates while a profile transition is in progress.
-    // The sendProfileCommands success handler sets the correct UI state; this gate
-    // prevents stale BLE notifications from overwriting it during the settling period.
+  // Add the values of one state report to a view. A later report replaces
+  // the values of an earlier one. A profile transition and a slider in use
+  // refuse a value when the report arrives, as they did before.
+  function collectValues(view, state) {
+    if (state.mute != null) view.mute = state.mute;
+    if (state.quiet_couch != null) view.quietCouch = state.quiet_couch;
+
+    // Normalize both server and BLE format strings
+    var input = state.input ? inputNormalize[state.input] || state.input : null;
+    // The reports during a profile transition are stale. The success handler
+    // of sendProfileCommands sets the sliders, the input, and the sound mode.
     if (!applyingProfile) {
-      // Sliders (skip updates for any slider currently being dragged)
-      var sliderStateKeys = {
-        volume: "volume",
-        bass: "bass",
-        treble: "treble",
-        "center-volume": "center_volume",
-        "rear-volume": "rear_channel_volume",
-        balance: "balance",
-      };
       Object.keys(sliderStateKeys).forEach(function (key) {
-        var val = state[sliderStateKeys[key]];
-        if (val != null) setSlider(key, val);
+        var value = state[sliderStateKeys[key]];
+        if (value != null && !sliders[key]._dragging && !sliders[key]._pending) view.sliders[key] = value;
       });
+      // A report with no input or no sound mode clears that selection
+      view.selection = {
+        input: input,
+        mode: state.sound_mode ? modeNormalize[state.sound_mode] || state.sound_mode : null,
+      };
+    }
+    // The media controls follow the input of the last report
+    view.mediaInput = input;
+    if (state.config_shape != null) view.shape = shapeNormalize[state.config_shape] || state.config_shape;
+    if (state.subwoofer_connected != null) view.subwoofer = !!state.subwoofer_connected;
+    if (state.firmware) view.firmware = state.firmware;
+  }
 
-      // Input buttons (normalize both server and BLE format strings)
-      var normalizedInput = state.input ? inputNormalize[state.input] || state.input : null;
-      $$("[data-input]").forEach(function (btn) {
-        btn.classList.toggle("active", normalizedInput === inputMap[btn.dataset.input]);
-      });
+  function showValues(view) {
+    if (view.mute != null) {
+      toggles.mute.el.classList.toggle("active", !!view.mute);
+      toggles.mute.el.setAttribute("aria-pressed", view.mute);
+    }
+    if (view.quietCouch != null) {
+      toggles.quietCouch.el.classList.toggle("active", !!view.quietCouch);
+      toggles.quietCouch.el.setAttribute("aria-pressed", view.quietCouch);
+    }
 
-      // Mode buttons (normalize both server and BLE format strings)
-      var normalizedMode = state.sound_mode ? modeNormalize[state.sound_mode] || state.sound_mode : null;
-      $$(".btn-option[data-mode]").forEach(function (btn) {
-        btn.classList.toggle("active", normalizedMode === modeMap[btn.dataset.mode]);
+    // A transition can start between the report and the frame that shows it
+    if (!applyingProfile) {
+      Object.keys(view.sliders).forEach(function (key) {
+        setSlider(key, view.sliders[key]);
       });
+      if (view.selection) {
+        inputButtons.forEach(function (btn) {
+          btn.classList.toggle("active", view.selection.input === inputMap[btn.dataset.input]);
+        });
+        modeButtons.forEach(function (btn) {
+          btn.classList.toggle("active", view.selection.mode === modeMap[btn.dataset.mode]);
+        });
+      }
     }
 
     updateSaveRowVisibility();
 
     // Capture default profile during initialization (connect); after that, only autoUpdateActiveProfile can update it
     if (!_defaultInitialized && !applyingProfile) {
-      var captured = buildProfileFromSliders();
-      defaultProfile = captured;
+      defaultProfile = buildProfileFromSliders();
     }
 
-    // Config shape buttons
-    if (state.config_shape != null) {
-      var normalizedShape = shapeNormalize[state.config_shape] || state.config_shape;
-      $$("[data-shape]").forEach(function (btn) {
-        btn.classList.toggle("active", normalizedShape === shapeMap[btn.dataset.shape]);
+    if (view.shape != null) {
+      shapeButtons.forEach(function (btn) {
+        btn.classList.toggle("active", view.shape === shapeMap[btn.dataset.shape]);
       });
     }
 
     // Subwoofer status (read-only)
-    if (state.subwoofer_connected != null && subRow && subStatus) {
+    if (view.subwoofer != null && subRow && subStatus) {
       subRow.style.display = "";
-      if (state.subwoofer_connected) {
-        subStatus.textContent = "Connected";
-        subStatus.className = "status-badge badge-connected";
-      } else {
-        subStatus.textContent = "Disconnected";
-        subStatus.className = "status-badge badge-disconnected";
-      }
+      subStatus.textContent = view.subwoofer ? "Connected" : "Disconnected";
+      subStatus.className = "status-badge " + (view.subwoofer ? "badge-connected" : "badge-disconnected");
     }
 
     // Media controls visibility — show only when input is Bluetooth
-    if (mediaControls) {
-      var currentInput = state.input ? inputNormalize[state.input] || state.input : null;
-      mediaControls.style.display = currentInput === "Bluetooth" ? "" : "none";
-    }
+    if (mediaControls) mediaControls.style.display = view.mediaInput === "Bluetooth" ? "" : "none";
 
-    // Firmware info
-    if (state.firmware) {
-      updateFirmwareDisplay(state.firmware);
+    if (view.firmware) updateFirmwareDisplay(view.firmware);
+  }
+
+  // The values of the notifications that wait for the next frame
+  var queuedView = null;
+
+  function showQueuedValues() {
+    var view = queuedView;
+    queuedView = null;
+    if (view) showValues(view);
+  }
+
+  // Show a state report at once. Use this for a command reply and for a
+  // change that the page makes.
+  function updateUI(state) {
+    if (!state) return;
+    // The reports that came first show first
+    showQueuedValues();
+    showStatus(state);
+    var view = { sliders: {} };
+    collectValues(view, state);
+    showValues(view);
+  }
+
+  // Show a state report from a notification. A device sends a burst of
+  // reports after a connect and during a change, so the values of all reports
+  // of one frame show together. A hidden tab shows them when it shows again.
+  function queueUpdate(state) {
+    if (!state) return;
+    showStatus(state);
+    if (!queuedView) {
+      queuedView = { sliders: {} };
+      requestAnimationFrame(showQueuedValues);
     }
+    collectValues(queuedView, state);
   }
 
   // ---------- Firmware display ----------
@@ -709,17 +768,14 @@
 
   // ---------- Input button handlers ----------
 
-  $$("[data-input]").forEach(function (btn) {
+  inputButtons.forEach(function (btn) {
     btn.addEventListener("click", function () {
       if (!devicePoweredOn) return;
       var input = btn.dataset.input;
-      var prevActive = $("[data-input].active");
+      var prevActive = activeButton(inputButtons);
 
       // Optimistic update
-      $$("[data-input]").forEach(function (b) {
-        b.classList.remove("active");
-      });
-      btn.classList.add("active");
+      selectButton(inputButtons, btn);
 
       var t = getActiveTransport();
       if (!t || !t.send) return;
@@ -732,10 +788,7 @@
           trackEvent("input_select", { input: input });
         })
         .catch(function (e) {
-          $$("[data-input]").forEach(function (b) {
-            b.classList.remove("active");
-          });
-          if (prevActive) prevActive.classList.add("active");
+          selectButton(inputButtons, prevActive);
           showError("Failed to set input: " + e.message);
         });
     });
@@ -743,18 +796,15 @@
 
   // ---------- Mode button handlers ----------
 
-  $$(".btn-option[data-mode]").forEach(function (btn) {
+  modeButtons.forEach(function (btn) {
     btn.addEventListener("click", function () {
       if (!devicePoweredOn) return;
       var wasActive = btn.classList.contains("active");
       var mode = wasActive ? "manual" : btn.dataset.mode;
-      var prevActive = $(".btn-option[data-mode].active");
+      var prevActive = activeButton(modeButtons);
 
       // Optimistic update
-      $$(".btn-option[data-mode]").forEach(function (b) {
-        b.classList.remove("active");
-      });
-      if (!wasActive) btn.classList.add("active");
+      selectButton(modeButtons, wasActive ? null : btn);
 
       updateSaveRowVisibility();
 
@@ -769,10 +819,7 @@
           trackEvent("mode_select", { mode: mode });
         })
         .catch(function (e) {
-          $$(".btn-option[data-mode]").forEach(function (b) {
-            b.classList.remove("active");
-          });
-          if (prevActive) prevActive.classList.add("active");
+          selectButton(modeButtons, prevActive);
           updateSaveRowVisibility();
           showError("Failed to set mode: " + e.message);
         });
@@ -781,17 +828,14 @@
 
   // ---------- Shape button handlers ----------
 
-  $$("[data-shape]").forEach(function (btn) {
+  shapeButtons.forEach(function (btn) {
     btn.addEventListener("click", function () {
       if (!devicePoweredOn) return;
       var shape = btn.dataset.shape;
-      var prevActive = $("[data-shape].active");
+      var prevActive = activeButton(shapeButtons);
 
       // Optimistic update
-      $$("[data-shape]").forEach(function (b) {
-        b.classList.remove("active");
-      });
-      btn.classList.add("active");
+      selectButton(shapeButtons, btn);
 
       var t = getActiveTransport();
       if (!t || !t.send) return;
@@ -803,10 +847,7 @@
           trackEvent("shape_select", { shape: shape });
         })
         .catch(function (e) {
-          $$("[data-shape]").forEach(function (b) {
-            b.classList.remove("active");
-          });
-          if (prevActive) prevActive.classList.add("active");
+          selectButton(shapeButtons, prevActive);
           showError("Failed to set shape: " + e.message);
         });
     });
@@ -814,16 +855,9 @@
 
   // ---------- Media control handlers ----------
 
-  var mediaButtons = [
-    { id: "play-pause-btn", action: "play-pause", value: 1, label: "Play/Pause" },
-    { id: "skip-fwd-btn", action: "skip", value: 0, label: "Skip forward" },
-    { id: "skip-back-btn", action: "skip", value: 1, label: "Skip back" },
-  ];
-
   mediaButtons.forEach(function (cfg) {
-    var btn = $("#" + cfg.id);
-    if (!btn) return;
-    btn.addEventListener("click", function () {
+    if (!cfg.el) return;
+    cfg.el.addEventListener("click", function () {
       if (!devicePoweredOn) return;
       var t = getActiveTransport();
       if (!t || !t.send) return;
@@ -1074,6 +1108,7 @@
     if (!profileButtonsContainer) return;
     var profiles = loadProfiles();
     profileButtonsContainer.innerHTML = "";
+    profileButtons = [];
 
     profileButtonsContainer.style.display = profiles.length ? "" : "none";
     if (profileEmpty) {
@@ -1123,14 +1158,15 @@
       wrap.appendChild(btn);
       wrap.appendChild(menuBtn);
       profileButtonsContainer.appendChild(wrap);
+      profileButtons.push(btn);
     });
 
     updateSaveRowVisibility();
   }
 
   function buildProfileFromSliders() {
-    var activeModeBtn = $(".btn-option[data-mode].active");
-    var activeInputBtn = $("[data-input].active");
+    var activeModeBtn = activeButton(modeButtons);
+    var activeInputBtn = activeButton(inputButtons);
     return {
       volume: parseInt(sliders.volume.el.value, 10),
       soundMode: activeModeBtn ? activeModeBtn.dataset.mode : "manual",
@@ -1213,12 +1249,12 @@
         setSlider("center-volume", profile.centerVolume);
         setSlider("rear-volume", profile.rearVolume);
 
-        $$(".btn-option[data-mode]").forEach(function (b) {
+        modeButtons.forEach(function (b) {
           b.classList.toggle("active", b.dataset.mode === mode);
         });
 
         if (profile.input) {
-          $$("[data-input]").forEach(function (b) {
+          inputButtons.forEach(function (b) {
             b.classList.toggle("active", b.dataset.input === profile.input);
           });
         }
@@ -1856,6 +1892,7 @@
       return activeMode;
     },
     updateUI: updateUI,
+    queueUpdate: queueUpdate,
     addLogEntry: addLogEntry,
     showError: showError,
     escapeHtml: escapeHtml,
@@ -1872,18 +1909,14 @@
     forgetDevices: function () {
       localStorage.removeItem("stealthtech-last-device");
       localStorage.removeItem("stealthtech-last-bt-device");
-      var sd = $("#server-saved-device");
-      var bd = $("#bt-saved-device");
-      var sod = $("#server-scan-divider");
-      var bod = $("#bt-scan-divider");
-      var sc = $("#server-connection-controls");
-      var bc = $("#connection-controls");
-      if (sd) { sd.style.display = "none"; sd.innerHTML = ""; }
-      if (bd) { bd.style.display = "none"; bd.innerHTML = ""; }
-      if (sod) sod.style.display = "none";
-      if (bod) bod.style.display = "none";
-      if (sc) sc.classList.remove("slim");
-      if (bc) bc.classList.remove("slim");
+      savedDeviceRows.forEach(function (row) {
+        if (row) { row.style.display = "none"; row.innerHTML = ""; }
+      });
+      scanDividers.forEach(function (el) {
+        if (el) el.style.display = "none";
+      });
+      if (srvConnectionControls) srvConnectionControls.classList.remove("slim");
+      if (btConnectionControls) btConnectionControls.classList.remove("slim");
     },
     clearProfiles: function () {
       localStorage.removeItem(PROFILES_KEY);

@@ -293,7 +293,7 @@
                 if (data.state && ST.isActiveTransport("server")) {
                     var wasConnected = connected;
                     connected = data.state.connected != null ? !!data.state.connected : connected;
-                    ST.updateUI(data.state);
+                    ST.queueUpdate(data.state);
                     if (wasConnected && !connected) {
                         showReconnectOption();
                     }
