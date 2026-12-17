@@ -18,6 +18,38 @@
     return document.querySelectorAll(sel);
   };
 
+  // ---------- Browser storage ----------
+  // The browser can refuse a storage operation: the quota is full, or the
+  // user blocks site data. The page then works from the values in memory
+  // until it closes.
+
+  var storage = {
+    // The stored text, or null
+    get: function (key) {
+      try {
+        return localStorage.getItem(key);
+      } catch (e) {
+        return null;
+      }
+    },
+    // True when the browser stored the value
+    set: function (key, value) {
+      try {
+        localStorage.setItem(key, value);
+        return true;
+      } catch (e) {
+        return false;
+      }
+    },
+    remove: function (key) {
+      try {
+        localStorage.removeItem(key);
+      } catch (e) {
+        // Nothing is stored, so nothing stays
+      }
+    },
+  };
+
   // ---------- DOM references ----------
 
   var statusDot = $("#status-dot");
@@ -109,7 +141,7 @@
   var currentThemeIndex = 0;
 
   function initTheme() {
-    var saved = localStorage.getItem(THEME_KEY);
+    var saved = storage.get(THEME_KEY);
     if (saved) {
       currentThemeIndex = themes.indexOf(saved);
       if (currentThemeIndex < 0) currentThemeIndex = 0;
@@ -130,7 +162,7 @@
     if (themeIcon) {
       themeIcon.textContent = theme === "auto" ? "\u2699" : theme === "light" ? "\u2600" : "\u263E";
     }
-    localStorage.setItem(THEME_KEY, theme);
+    storage.set(THEME_KEY, theme);
   }
 
   if (themeToggle) {
@@ -297,7 +329,7 @@
       // Set activeMode FIRST so isActiveTransport guards take effect immediately
       var oldMode = activeMode;
       activeMode = mode;
-      localStorage.setItem("stealthtech-mode", mode);
+      storage.set("stealthtech-mode", mode);
 
       // Update tab visuals
       modeTabs.forEach(function (tab) {
@@ -340,7 +372,7 @@
   function resolveTransports() {
     transportResolved = true;
     var names = Object.keys(transports);
-    var saved = localStorage.getItem("stealthtech-mode");
+    var saved = storage.get("stealthtech-mode");
 
     // Show or hide tabs based on how many transports registered
     if (modeTabsContainer) {
@@ -961,9 +993,9 @@
 
   // Memory copies of the stored tip counters, so a command reads no storage
   function loadTipCounters() {
-    tipActions = parseInt(localStorage.getItem(TIP_ACTIONS_KEY) || "0", 10);
-    tipDismissed = parseInt(localStorage.getItem(TIP_DISMISSED_KEY) || "0", 10);
-    tipClicked = !!localStorage.getItem(TIP_CLICKED_KEY);
+    tipActions = parseInt(storage.get(TIP_ACTIONS_KEY) || "0", 10);
+    tipDismissed = parseInt(storage.get(TIP_DISMISSED_KEY) || "0", 10);
+    tipClicked = !!storage.get(TIP_CLICKED_KEY);
   }
   loadTipCounters();
 
@@ -975,7 +1007,7 @@
   function trackSuccess() {
     if (tipClicked) return;
     tipActions += 1;
-    localStorage.setItem(TIP_ACTIONS_KEY, tipActions);
+    storage.set(TIP_ACTIONS_KEY, tipActions);
     if (tipDismissed === 0 ? tipActions >= FIRST_SHOW : tipActions >= tipDismissed + RESHOW_GAP) showTip();
   }
 
@@ -998,7 +1030,7 @@
       e.preventDefault();
       trackEvent("tip_dismissed", { action_count: tipActions, times_dismissed: tipDismissCount() + 1 });
       tipDismissed = tipActions;
-      localStorage.setItem(TIP_DISMISSED_KEY, tipDismissed);
+      storage.set(TIP_DISMISSED_KEY, tipDismissed);
       hideTip();
     });
   }
@@ -1006,7 +1038,7 @@
   if (kofiLink) {
     kofiLink.addEventListener("click", function () {
       tipClicked = true;
-      localStorage.setItem(TIP_CLICKED_KEY, "1");
+      storage.set(TIP_CLICKED_KEY, "1");
       hideTip();
       trackEvent("kofi_click", { action_count: tipActions, times_dismissed: tipDismissCount() });
     });
@@ -1150,6 +1182,7 @@
   // ---------- Public API ----------
 
   window.StealthTech = {
+    storage: storage,
     registerTransport: registerTransport,
     getActiveTransport: getActiveTransport,
     isActiveTransport: isActiveTransport,
@@ -1187,15 +1220,15 @@
       soundProfiles = owner;
     },
     resetTip: function () {
-      localStorage.removeItem(TIP_ACTIONS_KEY);
-      localStorage.removeItem(TIP_DISMISSED_KEY);
-      localStorage.removeItem(TIP_CLICKED_KEY);
+      storage.remove(TIP_ACTIONS_KEY);
+      storage.remove(TIP_DISMISSED_KEY);
+      storage.remove(TIP_CLICKED_KEY);
       loadTipCounters();
       hideTip();
     },
     forgetDevices: function () {
-      localStorage.removeItem("stealthtech-last-device");
-      localStorage.removeItem("stealthtech-last-bt-device");
+      storage.remove("stealthtech-last-device");
+      storage.remove("stealthtech-last-bt-device");
       savedDeviceRows.forEach(function (row) {
         if (row) { row.style.display = "none"; row.innerHTML = ""; }
       });

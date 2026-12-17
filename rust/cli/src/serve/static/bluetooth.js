@@ -7,6 +7,7 @@
 import init, * as lib from "./pkg/libstealthtech_wasm.js";
 
 const ST = window.StealthTech;
+const storage = ST.storage;
 const $ = ST.$;
 
 // ---------- WASM module ----------
@@ -52,7 +53,7 @@ const BT_DEVICE_KEY = "stealthtech-last-bt-device";
 const DEVICE_NAME_RE = /stealthtech|lovesac|sound.*charge|hk_lovesac|ee4034/i;
 
 function getLastBtDevice() {
-    var raw = localStorage.getItem(BT_DEVICE_KEY);
+    var raw = storage.get(BT_DEVICE_KEY);
     if (!raw) return null;
     try {
         var obj = JSON.parse(raw);
@@ -138,7 +139,7 @@ function showSavedDevice(device) {
         controlsEl: connectionControls,
         onReconnect: reconnect,
         onForget: function () {
-            localStorage.removeItem(BT_DEVICE_KEY);
+            storage.remove(BT_DEVICE_KEY);
             bleDevice = null;
             btSavedDevice.style.display = "none";
             btSavedDevice.innerHTML = "";
@@ -335,7 +336,7 @@ function onConnected() {
     // Persist device as JSON for reconnect across refresh
     var existing = getLastBtDevice() || {};
     existing.name = bleDevice.name || "";
-    localStorage.setItem(BT_DEVICE_KEY, JSON.stringify(existing));
+    storage.set(BT_DEVICE_KEY, JSON.stringify(existing));
 
     if (ST.isActiveTransport("bluetooth")) {
         ST.updateUI({ connected: true, name: bleDevice.name || null });
@@ -470,7 +471,7 @@ function onNotification(event) {
             if (stored) {
                 if (fwStr) { stored.firmware = fwStr; lastStoredFirmware = fwStr; }
                 if (subVal != null) { stored.subwoofer = subVal; lastStoredSubwoofer = subVal; }
-                localStorage.setItem(BT_DEVICE_KEY, JSON.stringify(stored));
+                storage.set(BT_DEVICE_KEY, JSON.stringify(stored));
             }
         }
 

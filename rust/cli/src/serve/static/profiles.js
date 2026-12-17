@@ -8,6 +8,7 @@
   "use strict";
 
   var ST = window.StealthTech;
+  var storage = ST.storage;
   var $ = ST.$;
   var escapeHtml = ST.escapeHtml;
   var showError = ST.showError;
@@ -43,8 +44,8 @@
 
   function saveActiveProfileName(name) {
     activeProfileName = name;
-    if (name) localStorage.setItem(ACTIVE_PROFILE_KEY, name);
-    else localStorage.removeItem(ACTIVE_PROFILE_KEY);
+    if (name) storage.set(ACTIVE_PROFILE_KEY, name);
+    else storage.remove(ACTIVE_PROFILE_KEY);
   }
 
   var _autoSaveToastTimer = null;
@@ -62,18 +63,23 @@
         var eq = buildProfileFromSliders();
         eq.name = activeProfileName;
         profiles[i] = eq;
-        saveProfilesToStorage(profiles);
+        var stored = saveProfilesToStorage(profiles);
         clearTimeout(_autoSaveToastTimer);
-        _autoSaveToastTimer = setTimeout(function () {
-          showToast("Sound Profile '" + activeProfileName + "' saved");
-        }, 600);
+        if (stored) {
+          _autoSaveToastTimer = setTimeout(function () {
+            showToast("Sound Profile '" + activeProfileName + "' saved");
+          }, 600);
+        }
         break;
       }
     }
   }
 
-  // Memory copy of the stored profiles text. Each caller gets its own list.
-  var profilesText = localStorage.getItem(PROFILES_KEY);
+  // Memory copy of the profiles text. Each caller gets its own list. After a
+  // write that the browser refused, the copy is newer than the storage.
+  var profilesText = storage.get(PROFILES_KEY);
+  var profilesStored = true;
+  var profilesRefusalShown = false;
 
   function loadProfiles() {
     try {
@@ -83,16 +89,25 @@
     }
   }
 
+  // Gives false when the browser refused the write. The profiles then stay
+  // in memory, and the user gets the reason one time.
   function saveProfilesToStorage(profiles) {
     var text = JSON.stringify(profiles);
-    if (text === profilesText) return;
-    localStorage.setItem(PROFILES_KEY, text);
+    if (text === profilesText && profilesStored) return true;
     profilesText = text;
+    profilesStored = storage.set(PROFILES_KEY, text);
+    if (!profilesStored && !profilesRefusalShown) {
+      profilesRefusalShown = true;
+      showError("The browser did not store the sound profiles. They stay until this page closes.");
+    }
+    return profilesStored;
   }
 
-  // Another tab changed the storage: read the memory copy again
-  window.addEventListener("storage", function () {
-    profilesText = localStorage.getItem(PROFILES_KEY);
+  // Another tab changed the stored profiles: read the memory copy again
+  window.addEventListener("storage", function (event) {
+    if (event.key !== null && event.key !== PROFILES_KEY) return;
+    profilesText = storage.get(PROFILES_KEY);
+    profilesStored = true;
   });
 
   var _popoverOutsideClick = null;
@@ -396,13 +411,13 @@
   }
 
   // Restore active profile from localStorage
-  var savedActive = localStorage.getItem(ACTIVE_PROFILE_KEY);
+  var savedActive = storage.get(ACTIVE_PROFILE_KEY);
   if (savedActive) {
     var profiles = loadProfiles();
     if (profiles.some(function (p) { return p.name === savedActive; })) {
       activeProfileName = savedActive;
     } else {
-      localStorage.removeItem(ACTIVE_PROFILE_KEY);
+      storage.remove(ACTIVE_PROFILE_KEY);
     }
   }
 
@@ -446,8 +461,9 @@
   };
 
   ST.clearProfiles = function () {
-    localStorage.removeItem(PROFILES_KEY);
+    storage.remove(PROFILES_KEY);
     profilesText = null;
+    profilesStored = true;
     saveActiveProfileName(null);
     renderProfiles();
   };

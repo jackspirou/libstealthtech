@@ -70,7 +70,9 @@
     <script>
     (function(){
       var e = document.documentElement.hasAttribute("data-export");
-      var m = e ? "bluetooth" : (localStorage.getItem("stealthtech-mode") || "server");
+      var m = e ? "bluetooth" : "server";
+      // The browser can refuse the read
+      try { if (!e) m = localStorage.getItem("stealthtech-mode") || m; } catch (x) {}
       document.documentElement.dataset.initialMode = m;
     })();
     </script>

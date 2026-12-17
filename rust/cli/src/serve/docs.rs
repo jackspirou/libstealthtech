@@ -126,13 +126,15 @@ fn doc_page_html(slug: &str, title: &str, description: &str, body: &str) -> Stri
     <script>
     (function() {{
         var K = "stealthtech-theme", T = ["auto","light","dark"];
-        var i = Math.max(0, T.indexOf(localStorage.getItem(K) || "auto"));
+        var i = 0;
+        // The browser can refuse the storage
+        try {{ i = Math.max(0, T.indexOf(localStorage.getItem(K) || "auto")); }} catch (e) {{}}
         function a() {{
             var t = T[i];
             if (t === "auto") document.documentElement.removeAttribute("data-theme");
             else document.documentElement.setAttribute("data-theme", t);
             document.getElementById("theme-icon").textContent = t === "auto" ? "\u2699" : t === "light" ? "\u2600" : "\u263E";
-            localStorage.setItem(K, t);
+            try {{ localStorage.setItem(K, t); }} catch (e) {{}}
         }}
         a();
         document.getElementById("theme-toggle").addEventListener("click", function() {{ i = (i + 1) % T.length; a(); }});
@@ -222,13 +224,15 @@ pub fn render_index() -> String {
     <script>
     (function() {{
         var K = "stealthtech-theme", T = ["auto","light","dark"];
-        var i = Math.max(0, T.indexOf(localStorage.getItem(K) || "auto"));
+        var i = 0;
+        // The browser can refuse the storage
+        try {{ i = Math.max(0, T.indexOf(localStorage.getItem(K) || "auto")); }} catch (e) {{}}
         function a() {{
             var t = T[i];
             if (t === "auto") document.documentElement.removeAttribute("data-theme");
             else document.documentElement.setAttribute("data-theme", t);
             document.getElementById("theme-icon").textContent = t === "auto" ? "\u2699" : t === "light" ? "\u2600" : "\u263E";
-            localStorage.setItem(K, t);
+            try {{ localStorage.setItem(K, t); }} catch (e) {{}}
         }}
         a();
         document.getElementById("theme-toggle").addEventListener("click", function() {{ i = (i + 1) % T.length; a(); }});

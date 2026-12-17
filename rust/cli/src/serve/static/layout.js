@@ -8,6 +8,7 @@
   "use strict";
 
   var ST = window.StealthTech;
+  var storage = ST.storage;
   var $ = ST.$;
   var $$ = ST.$$;
   var trackEvent = ST.trackEvent;
@@ -17,13 +18,17 @@
   var COLLAPSED_KEY = "stealthtech-card-collapsed";
 
   var collapsedState;
+  // False after the browser refused a write. The storage then does not agree
+  // with `collapsedState`, so the next call writes also an equal value.
+  var collapseStored = true;
 
   function loadCollapsed() {
     try {
-      collapsedState = JSON.parse(localStorage.getItem(COLLAPSED_KEY)) || {};
+      collapsedState = JSON.parse(storage.get(COLLAPSED_KEY)) || {};
     } catch (e) {
       collapsedState = {};
     }
+    collapseStored = true;
   }
   loadCollapsed();
 
@@ -65,9 +70,9 @@
     }
 
     var id = card.dataset.cardId;
-    if (id && collapsedState[id] !== collapsed) {
+    if (id && (collapsedState[id] !== collapsed || !collapseStored)) {
       collapsedState[id] = collapsed;
-      localStorage.setItem(COLLAPSED_KEY, JSON.stringify(collapsedState));
+      collapseStored = storage.set(COLLAPSED_KEY, JSON.stringify(collapsedState));
     }
   }
 
@@ -122,14 +127,14 @@
 
   function loadOrder() {
     try {
-      return JSON.parse(localStorage.getItem(ORDER_KEY));
+      return JSON.parse(storage.get(ORDER_KEY));
     } catch (e) {
       return null;
     }
   }
 
   function saveOrder(order) {
-    localStorage.setItem(ORDER_KEY, JSON.stringify(order));
+    storage.set(ORDER_KEY, JSON.stringify(order));
   }
 
   function applyOrder(order) {
@@ -330,8 +335,8 @@
   // ---------- Reset Layout ----------
 
   function resetLayout() {
-    localStorage.removeItem(COLLAPSED_KEY);
-    localStorage.removeItem(ORDER_KEY);
+    storage.remove(COLLAPSED_KEY);
+    storage.remove(ORDER_KEY);
     collapsedState = {};
     applyOrder(DEFAULT_ORDER);
     $$("[data-card-id]").forEach(function (card) {

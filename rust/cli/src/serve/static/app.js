@@ -8,6 +8,7 @@
     "use strict";
 
     var ST = window.StealthTech;
+    var storage = ST.storage;
     var $ = ST.$;
 
     // ---------- DOM references ----------
@@ -131,7 +132,7 @@
                 if (last) {
                     last.firmware = ST.buildFirmwareString(state.firmware);
                     if (state.subwoofer_connected != null) last.subwoofer = state.subwoofer_connected;
-                    localStorage.setItem(LAST_DEVICE_KEY, JSON.stringify(last));
+                    storage.set(LAST_DEVICE_KEY, JSON.stringify(last));
                 }
             }
 
@@ -144,12 +145,12 @@
     }
 
     function getLastDevice() {
-        var saved = localStorage.getItem(LAST_DEVICE_KEY);
+        var saved = storage.get(LAST_DEVICE_KEY);
         if (!saved) return null;
         try {
             return JSON.parse(saved);
         } catch (e) {
-            localStorage.removeItem(LAST_DEVICE_KEY);
+            storage.remove(LAST_DEVICE_KEY);
             return null;
         }
     }
@@ -167,7 +168,7 @@
             controlsEl: serverConnectionControls,
             onReconnect: autoReconnect,
             onForget: function () {
-                localStorage.removeItem(LAST_DEVICE_KEY);
+                storage.remove(LAST_DEVICE_KEY);
                 serverSavedDevice.style.display = "none";
                 serverSavedDevice.innerHTML = "";
                 if (serverScanDivider) serverScanDivider.style.display = "none";
@@ -249,7 +250,7 @@
             }
             deviceList.innerHTML = "";
             if (state.connected) {
-                localStorage.setItem(LAST_DEVICE_KEY, JSON.stringify({
+                storage.set(LAST_DEVICE_KEY, JSON.stringify({
                     address: state.address || address,
                     name: state.name || null,
                     firmware: state.firmware ? ST.buildFirmwareString(state.firmware) : null,
