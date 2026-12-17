@@ -6,25 +6,36 @@
 
 import init, * as lib from "./pkg/libstealthtech_wasm.js";
 
-await init();
+const ST = window.StealthTech;
+const $ = ST.$;
 
-// ---------- WASM constants ----------
+// ---------- WASM module ----------
 
-const SERVICE_UUID = lib.service_uuid();
-const UPSTREAM_UUID = lib.upstream_char_uuid();
-const state = new lib.WasmDeviceState();
+// The WASM module loads while the page starts, so this script does not wait
+// for it before it registers the transport. Each function that uses `lib`
+// or these values waits for `wasmReady` first.
+let SERVICE_UUID;
+let UPSTREAM_UUID;
+let state;
 
 // The protocol code of each firmware component, and its latest known version.
 const FIRMWARE_COMPONENTS = { mcu: 1, dsp: 2, eq: 3 };
 const LATEST_FIRMWARE = {};
-for (const key in FIRMWARE_COMPONENTS) {
-    LATEST_FIRMWARE[key] = lib.firmware_latest(FIRMWARE_COMPONENTS[key]);
-}
+
+const wasmReady = init().then(function () {
+    SERVICE_UUID = lib.service_uuid();
+    UPSTREAM_UUID = lib.upstream_char_uuid();
+    state = new lib.WasmDeviceState();
+    for (const key in FIRMWARE_COMPONENTS) {
+        LATEST_FIRMWARE[key] = lib.firmware_latest(FIRMWARE_COMPONENTS[key]);
+    }
+});
+
+wasmReady.catch(function (e) {
+    ST.showError("Bluetooth control did not load: " + e.message);
+});
 
 // ---------- DOM references ----------
-
-const ST = window.StealthTech;
-const $ = ST.$;
 
 const connectBtn = $("#connect-btn");
 const btSavedDevice = $("#bt-saved-device");
@@ -166,6 +177,7 @@ async function checkPreviousDevices() {
 // ---------- BLE GATT setup ----------
 
 async function setupGatt() {
+    await wasmReady;
     bleServer = await bleDevice.gatt.connect();
     bleService = await bleServer.getPrimaryService(SERVICE_UUID);
     charCache = {};
@@ -191,6 +203,7 @@ let writeQueue = Promise.resolve();
 // owns the action names, the target characteristic, and the bytes.
 function write(encode) {
     const result = writeQueue.then(async () => {
+        await wasmReady;
         const command = encode();
         const uuid = command.characteristic;
         const data = command.data;
@@ -241,6 +254,7 @@ async function connect() {
         statusText.textContent = "Connecting...";
         setCardConnecting("Connecting...");
 
+        await wasmReady;
         bleDevice = await navigator.bluetooth.requestDevice({
             filters: [
                 { namePrefix: "StealthTech" },

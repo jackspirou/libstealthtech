@@ -203,7 +203,7 @@
 
   function registerTransport(name, transport) {
     transports[name] = transport;
-    // If the initial timer already fired (e.g. slow WASM load), re-resolve now
+    // A transport that registers after the first resolution changes the result
     if (transportResolved) {
       resolveTransports();
     }
@@ -272,7 +272,7 @@
   });
 
   // ---------- Auto-detect available transports ----------
-  // Wait briefly for scripts to register, then decide mode and tab visibility.
+  // When the document is ready, decide mode and tab visibility.
 
   function resolveTransports() {
     transportResolved = true;
@@ -300,8 +300,10 @@
     switchMode(mode);
   }
 
-  // Short delay so both <script src="app.js"> and <script type="module" src="bluetooth.js"> can register
-  setTimeout(resolveTransports, 120);
+  // Each transport script registers before the document is ready: app.js when
+  // it runs, and the bluetooth.js module before it waits for its WASM. If a
+  // script does not load, the event occurs with the transports that did.
+  document.addEventListener("DOMContentLoaded", resolveTransports);
 
   // ---------- Controls enabled/disabled ----------
 

@@ -29,6 +29,9 @@
     <meta name="twitter:description" content="Open this page and instantly connect to your Lovesac Sactionals Sound + Charge system. No app install required.">
     <!-- PWA / Mobile -->
     <link rel="stylesheet" href="style.css">
+    <!-- The Bluetooth transport: get its WASM module and glue in parallel with the page -->
+    <link rel="modulepreload" href="pkg/libstealthtech_wasm.js">
+    <link rel="preload" href="pkg/libstealthtech_wasm_bg.wasm" as="fetch" type="application/wasm" crossorigin>
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#0071e3" media="(prefers-color-scheme: light)">
