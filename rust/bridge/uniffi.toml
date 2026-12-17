@@ -1,0 +1,5 @@
+# Kotlin has no async primary constructor, and with one the generator makes
+# no Kotlin file. Thus the constructor of `BleScanner` has a name in Kotlin:
+# `BleScanner.create()`. The Swift interface does not change.
+[bindings.kotlin.rename]
+"BleScanner.new" = "create"
