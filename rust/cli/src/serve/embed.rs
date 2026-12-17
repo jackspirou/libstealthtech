@@ -1,9 +1,15 @@
 //! RustEmbed static file serving for the web UI.
 
+use std::borrow::Cow;
+
+use axum::body::Bytes;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use rust_embed::{Embed, EmbeddedFile};
+use sha2::{Digest, Sha256};
+
+use super::analytics::Analytics;
 
 /// Embedded static files from `src/serve/static/`.
 ///
@@ -14,12 +20,45 @@ use rust_embed::{Embed, EmbeddedFile};
 #[folder = "src/serve/static/"]
 pub struct StaticFiles;
 
-/// Serve embedded static files, with SPA fallback to `index.html`.
+/// The app page of the local server.
+///
+/// The page is the embedded `index.html` with the analytics setting of the
+/// server. Its `ETag` is the hash of the bytes that the server sends. Thus a
+/// client that has the page of one setting gets the page of the other
+/// setting after a change.
+#[derive(Clone)]
+pub struct Page {
+    data: Bytes,
+    etag: String,
+}
+
+impl Page {
+    pub fn new(analytics: Analytics) -> anyhow::Result<Self> {
+        let embedded = StaticFiles::get("index.html")
+            .ok_or_else(|| anyhow::anyhow!("index.html not found in embedded files"))?;
+        let data = match analytics.page(embedded.data) {
+            Cow::Borrowed(data) => Bytes::from_static(data),
+            Cow::Owned(data) => Bytes::from(data),
+        };
+        let etag = format!("\"{}\"", hex::encode(Sha256::digest(&data)));
+        Ok(Self { data, etag })
+    }
+
+    fn response(&self, headers: &HeaderMap) -> Response {
+        cached_response(headers, "text/html", self.etag.clone(), self.data.clone())
+    }
+}
+
+/// Serve embedded static files, with SPA fallback to the app page.
 ///
 /// - `.wasm` files are served with `application/wasm` MIME type
 /// - Each file has an `ETag`. A client that has the file gets `304 Not
 ///   Modified` with no body.
-pub async fn static_handler(uri: axum::http::Uri, headers: HeaderMap) -> impl IntoResponse {
+pub async fn static_handler(
+    page: &Page,
+    uri: axum::http::Uri,
+    headers: HeaderMap,
+) -> impl IntoResponse {
     let raw = uri.path().trim_start_matches('/');
 
     // Map directory-style URLs to their index.html
@@ -33,6 +72,11 @@ pub async fn static_handler(uri: axum::http::Uri, headers: HeaderMap) -> impl In
         raw
     };
 
+    // The app page is not the embedded file: it has the analytics setting
+    if path == "index.html" {
+        return page.response(&headers);
+    }
+
     match StaticFiles::get(path) {
         Some(content) => {
             // Use explicit MIME for .wasm files; mime_guess may not know it
@@ -43,7 +87,7 @@ pub async fn static_handler(uri: axum::http::Uri, headers: HeaderMap) -> impl In
                     .first_or_octet_stream()
                     .to_string()
             };
-            file_response(&headers, mime, content)
+            file_response(&headers, &mime, content)
         }
         None => {
             // Don't SPA-fallback for asset requests — return 404 so the
@@ -52,11 +96,8 @@ pub async fn static_handler(uri: axum::http::Uri, headers: HeaderMap) -> impl In
                 return StatusCode::NOT_FOUND.into_response();
             }
 
-            // SPA fallback to index.html (unified single-page UI)
-            match StaticFiles::get("index.html") {
-                Some(content) => file_response(&headers, "text/html".to_string(), content),
-                None => StatusCode::NOT_FOUND.into_response(),
-            }
+            // SPA fallback to the app page (unified single-page UI)
+            page.response(&headers)
         }
     }
 }
@@ -67,18 +108,34 @@ pub async fn static_handler(uri: axum::http::Uri, headers: HeaderMap) -> impl In
 /// changes. `no-cache` makes the client ask each time, and the answer for a
 /// file that the client has is `304 Not Modified` with no body. The body of
 /// a full response is the embedded data, with no copy.
-fn file_response(headers: &HeaderMap, content_type: String, file: EmbeddedFile) -> Response {
+fn file_response(headers: &HeaderMap, content_type: &str, file: EmbeddedFile) -> Response {
     let etag = format!("\"{}\"", hex::encode(file.metadata.sha256_hash()));
-    let client_has_the_file = headers
+    cached_response(headers, content_type, etag, file.data)
+}
+
+/// The response for a body with the `ETag` `etag`: the body, or `304 Not
+/// Modified` with no body for a client that has it.
+fn cached_response(
+    headers: &HeaderMap,
+    content_type: &str,
+    etag: String,
+    body: impl IntoResponse,
+) -> Response {
+    let client_has_the_body = headers
         .get_all(IF_NONE_MATCH)
         .iter()
         .any(|value| names_etag(value, &etag));
     let cache_headers = [(ETAG, etag), (CACHE_CONTROL, "no-cache".to_string())];
 
-    if client_has_the_file {
+    if client_has_the_body {
         return (StatusCode::NOT_MODIFIED, cache_headers).into_response();
     }
-    (cache_headers, [(CONTENT_TYPE, content_type)], file.data).into_response()
+    (
+        cache_headers,
+        [(CONTENT_TYPE, content_type.to_string())],
+        body,
+    )
+        .into_response()
 }
 
 /// Whether an `If-None-Match` value names `etag`.
@@ -98,14 +155,78 @@ mod tests {
     use super::*;
     use axum::body::to_bytes;
 
+    /// A request to the server with analytics off.
     async fn get(path: &str, if_none_match: Option<&str>) -> Response {
+        get_with(Analytics::Off, path, if_none_match).await
+    }
+
+    async fn get_with(analytics: Analytics, path: &str, if_none_match: Option<&str>) -> Response {
+        let page = Page::new(analytics).unwrap();
         let mut headers = HeaderMap::new();
         if let Some(value) = if_none_match {
             headers.insert(IF_NONE_MATCH, value.parse().unwrap());
         }
-        static_handler(path.parse().unwrap(), headers)
+        static_handler(&page, path.parse().unwrap(), headers)
             .await
             .into_response()
+    }
+
+    fn etag(response: &Response) -> String {
+        let etag = response
+            .headers()
+            .get(ETAG)
+            .expect("the response has an ETag");
+        etag.to_str().unwrap().to_string()
+    }
+
+    /// The start tag of the `<html>` element of a page.
+    fn html_tag(page: &[u8]) -> String {
+        let page = String::from_utf8_lossy(page);
+        let start = page.find("<html").expect("the page has an <html> element");
+        let end = start + page[start..].find('>').unwrap();
+        page[start..=end].to_string()
+    }
+
+    #[tokio::test]
+    async fn the_page_has_the_local_analytics_mark_only_with_analytics_on() {
+        let embedded = StaticFiles::get("index.html").unwrap();
+        let on = get_with(Analytics::On, "/", None).await;
+        let off = get_with(Analytics::Off, "/", None).await;
+        let (etag_on, etag_off) = (etag(&on), etag(&off));
+
+        // The page script starts analytics only for this mark. The mark of
+        // the exported site would change the mode of the page.
+        assert_eq!(
+            html_tag(&body(on).await),
+            r#"<html lang="en" data-analytics="local">"#
+        );
+        assert_eq!(body(off).await, embedded.data.as_ref());
+        assert_eq!(html_tag(&embedded.data), r#"<html lang="en">"#);
+
+        // Each path of the page gives the page of the setting
+        for path in ["/index.html", "/remote"] {
+            let page = get_with(Analytics::On, path, None).await;
+            assert_eq!(etag(&page), etag_on, "{path}");
+            assert_eq!(page.headers()[CONTENT_TYPE], "text/html", "{path}");
+            assert_eq!(
+                html_tag(&body(page).await),
+                r#"<html lang="en" data-analytics="local">"#,
+                "{path}"
+            );
+            assert_eq!(
+                etag(&get_with(Analytics::Off, path, None).await),
+                etag_off,
+                "{path}"
+            );
+        }
+
+        // A client with the page of one setting gets the page of the other
+        // setting, so the opt-out needs no reload without the cache.
+        let same_setting = get_with(Analytics::On, "/", Some(&etag_on)).await;
+        assert_eq!(same_setting.status(), StatusCode::NOT_MODIFIED);
+        let turned_off = get_with(Analytics::Off, "/", Some(&etag_on)).await;
+        assert_eq!(turned_off.status(), StatusCode::OK);
+        assert_eq!(body(turned_off).await, embedded.data.as_ref());
     }
 
     async fn body(response: Response) -> Vec<u8> {
