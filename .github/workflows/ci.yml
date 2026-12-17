@@ -106,7 +106,7 @@ jobs:
       cancel-in-progress: true
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
     steps:
       - name: Download release binary
         uses: actions/download-artifact@v8
@@ -122,6 +122,27 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
 
+      # The deploy action reads the artifact list of the run one time. For a
+      # short time after the upload, that list can be without the new
+      # artifact. The action then stops with the error 'No artifacts named
+      # "github-pages" were found' (actions/deploy-pages#451). In this
+      # repository, the list was incomplete 0.6 s after the upload. Other
+      # repositories report about 6 s.
+      #
+      # Thus a failed attempt gets one more attempt after 30 s. The second
+      # attempt does not upload again, because two artifacts of the same
+      # name can also stop the action. If the second attempt fails, the job
+      # fails.
       - name: Deploy to GitHub Pages
         id: deployment
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+
+      - name: Wait for the artifact list
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 30
+
+      - name: Deploy to GitHub Pages (second attempt)
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v5
