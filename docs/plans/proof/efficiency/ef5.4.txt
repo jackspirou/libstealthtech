@@ -1,0 +1,89 @@
+EF5.4  Memory copies of the stored values
+=========================================
+
+Date: 2026-12-17. Work commit: cd5de8d. Old code: 762afef.
+Tool: chrome-devtools CLI 1.9.0, page of `stealthtech serve` on a local
+port, probe as in ef5.2.txt. No device was in use.
+
+Design
+------
+
+shared.js reads three groups of localStorage values one time and keeps a
+memory copy of each:
+
+- The tip counters (tip-actions, tip-dismissed-count, tip-clicked).
+  trackSuccess() adds to the memory count and writes it. One write for each
+  command stays, because the count changes.
+- The profiles, as the stored JSON text. loadProfiles() parses the text, so
+  each caller gets its own list, as before. saveProfilesToStorage() writes
+  only when the new text is different.
+- The collapsed state of the cards. setCardCollapsed() writes only when the
+  state of the card changes. initCollapse() applies the defaults to a copy,
+  so the stored state after a page load is the same as before.
+
+One `storage` listener reads the three groups again when another tab
+changes the storage. resetTip, clearProfiles, and resetLayout reset the
+memory copies.
+
+The theme, the transport mode, the card order, the active profile name, and
+the last device are not in a command path. They did not change.
+
+Probe
+-----
+
+The probe counts the calls of Storage.prototype.getItem, setItem, and
+removeItem.
+
+| Case                                | Before (762afef)          | After (cd5de8d)        |
+|-------------------------------------|---------------------------|------------------------|
+| Slider command                      | 3 reads, 1 write          | 0 reads, 1 write       |
+| Toggle command (mute)               | 3 reads, 1 write          | 0 reads, 1 write       |
+| Input command                       | 3 reads, 1 write          | 0 reads, 1 write       |
+| Tip dismiss                         | 3 reads, 1 write          | 0 reads, 1 write       |
+| Profile create                      | 2 reads, 2 writes         | 0 reads, 2 writes      |
+| Slider with an active profile       | 4 reads, 2 writes         | 0 reads, 2 writes      |
+| Same slider value again             | 4 reads, 2 writes         | 0 reads, 1 write       |
+|                                     | (profiles, tip-actions)   | (tip-actions)          |
+| Card collapse, card expand          | 1 read, 1 write each      | 0 reads, 1 write each  |
+| resetTip                            | 0 reads, 3 removes        | 3 reads, 3 removes     |
+| clearProfiles                       | 1 read, 2 removes         | 0 reads, 2 removes     |
+| resetLayout                         | 9 reads, 9 writes         | 0 reads, 9 writes      |
+| resetAll                            | 10 reads                  | 3 reads                |
+| Command after resetAll              | 3 reads, 1 write          | 0 reads, 1 write       |
+
+These results are the same before and after:
+
+- Tip: count "3" not shown, count "5" shown, dismiss stores "5", count "6"
+  not shown, count "1" after resetTip.
+- Profiles: the stored volume of the active profile is 22 after the slider
+  command. A duplicate name is refused. After clearProfiles the list is
+  empty, and a profile with the same name can be made again.
+- Other tab: a second profile is written to the storage outside of the page,
+  with a `storage` event. The next slider command of the page stores volume
+  23 and keeps the two profiles ("Probe One,Other Tab").
+- Cards: the stored state after the collapse is
+  {"profiles":true,"log":true,"eq":true}, and after the expand "eq" is
+  false. After resetLayout each card is false and "log" is true.
+- 11 POST requests. Page errors: 0 before, 0 after.
+
+Checks
+------
+
+- `node --check` for shared.js: no error.
+- `make ci`: exit 0, 102 tests passed.
+- shared.js: 1,978 lines (1,963 before).
+
+Behavior changes
+----------------
+
+- A change from another tab arrives in the `storage` event, which the
+  browser sends after the write. A command in the short time before the
+  event uses the old memory copy.
+- With a stored tip-dismissed-count below 0, which the page does not write,
+  the tip shows at dismissed + 25 actions. Before, it did not show.
+
+UNVERIFIED
+----------
+
+- Two real tabs. The probe sends the `storage` event itself.
+- Browsers other than Chrome.
