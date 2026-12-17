@@ -68,10 +68,10 @@ pub fn export(output: &Path) -> anyhow::Result<()> {
 
     for file in &files {
         let path = Path::new(file);
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(output.join(parent))?;
-            }
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(output.join(parent))?;
         }
 
         match embed::StaticFiles::get(file) {

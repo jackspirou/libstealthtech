@@ -3,7 +3,7 @@
 //! Embeds the `docs/` directory at compile time and converts each Markdown
 //! file to a styled HTML page during `stealthtech export`.
 
-use pulldown_cmark::{html, Options, Parser};
+use pulldown_cmark::{Options, Parser, html};
 use rust_embed::Embed;
 
 /// Embedded documentation Markdown files from the repository root `docs/` directory.

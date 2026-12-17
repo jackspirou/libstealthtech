@@ -365,10 +365,10 @@ async fn connect_device(
 /// POST /api/disconnect -- disconnect from the current device.
 async fn disconnect_device(State(state): State<AppState>) -> impl IntoResponse {
     let mut device_guard = state.device.lock().await;
-    if let Some(ref mut device) = *device_guard {
-        if let Err(e) = device.disconnect().await {
-            tracing::warn!(error = %e, "Error during disconnect");
-        }
+    if let Some(ref mut device) = *device_guard
+        && let Err(e) = device.disconnect().await
+    {
+        tracing::warn!(error = %e, "Error during disconnect");
     }
     *device_guard = None;
     Json(DeviceStateResponse::disconnected()).into_response()

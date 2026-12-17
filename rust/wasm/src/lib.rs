@@ -9,9 +9,10 @@
 //! - Device state tracking via [`WasmDeviceState`]
 //! - Characteristic UUID accessors
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
+use libstealthtech_protocol::DeviceState;
 use libstealthtech_protocol::characteristics::{
     CHAR_AUDIO_PATH, CHAR_COVERING, CHAR_DEVICE_INFO, CHAR_EQ_CONTROL, CHAR_OTA,
     CHAR_PLAYER_CONTROL, CHAR_SOURCE, CHAR_SYSTEM_LAYOUT, CHAR_UPSTREAM, CHAR_USER_SETTING,
@@ -19,7 +20,6 @@ use libstealthtech_protocol::characteristics::{
     MAX_CENTER_VOLUME, MAX_REAR_VOLUME, MAX_TREBLE, MAX_VOLUME, SERVICE_STEALTHTECH,
 };
 use libstealthtech_protocol::commands::{Command, ConfigShape, Input, Response, SoundMode};
-use libstealthtech_protocol::DeviceState;
 
 // ============================================================================
 // Protocol constants

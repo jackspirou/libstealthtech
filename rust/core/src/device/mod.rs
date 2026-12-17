@@ -3,8 +3,8 @@ use tracing::{info, warn};
 
 use crate::ble::connection::{Connection, ConnectionConfig};
 use crate::ble::scanner::DiscoveredDevice;
-use libstealthtech_protocol::commands::*;
 use libstealthtech_protocol::DeviceState;
+use libstealthtech_protocol::commands::*;
 
 /// High-level interface to a StealthTech Sound + Charge system.
 ///

@@ -961,17 +961,21 @@ mod tests {
         assert!(!Response::Covering(2).is_audio_state());
         assert!(!Response::ArmType(1).is_audio_state());
         assert!(!Response::SubwooferConnected(true).is_audio_state());
-        assert!(!Response::FirmwareVersion {
-            fw_type: 1,
-            major: 1,
-            minor: 71
-        }
-        .is_audio_state());
-        assert!(!Response::Unknown {
-            characteristic_uuid: CHAR_UPSTREAM,
-            data: vec![0xCC]
-        }
-        .is_audio_state());
+        assert!(
+            !Response::FirmwareVersion {
+                fw_type: 1,
+                major: 1,
+                minor: 71
+            }
+            .is_audio_state()
+        );
+        assert!(
+            !Response::Unknown {
+                characteristic_uuid: CHAR_UPSTREAM,
+                data: vec![0xCC]
+            }
+            .is_audio_state()
+        );
     }
 
     // --- Response serde round-trip tests ---

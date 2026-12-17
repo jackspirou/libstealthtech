@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use tokio::sync::{broadcast, Mutex};
+use tokio::sync::{Mutex, broadcast};
 
 use libstealthtech_core::ble::scanner::{DiscoveredDevice, Scanner};
 use libstealthtech_core::device::StealthTechDevice;
