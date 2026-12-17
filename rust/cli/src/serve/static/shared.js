@@ -1625,6 +1625,33 @@
     var offsetY = 0;
     var dragStarted = false;
     var DEAD_ZONE = 5;
+    var slots = null;
+
+    // The rectangles of the other cards and of main. A drag measures them one
+    // time, and again after a scroll, not on each pointer move.
+    function measureSlots() {
+      var cards = [];
+      $$("[data-card-id]").forEach(function (c) {
+        if (c === dragging || c.dataset.pinned === "true" || c.style.display === "none") return;
+        var cr = c.getBoundingClientRect();
+        cards.push({ el: c, top: cr.top, mid: cr.top + cr.height / 2, bottom: cr.bottom });
+      });
+      var mainR = main.getBoundingClientRect();
+      slots = { cards: cards, left: mainR.left, width: mainR.width };
+    }
+
+    // The first card with its middle below the pointer, or null for the end
+    function slotAt(y) {
+      if (!slots) measureSlots();
+      for (var i = 0; i < slots.cards.length; i++) {
+        if (y < slots.cards[i].mid) return slots.cards[i];
+      }
+      return null;
+    }
+
+    function forgetSlots() {
+      slots = null;
+    }
 
     main.addEventListener("pointerdown", function (e) {
       var handle = e.target.closest(".drag-handle");
@@ -1669,39 +1696,14 @@
         dragging.style.left = ev.clientX - offsetX + "px";
         dragging.style.top = ev.clientY - offsetY + "px";
 
-        // Calculate drop position
-        var cards = [];
-        $$("[data-card-id]").forEach(function (c) {
-          if (c === dragging || c.dataset.pinned === "true") return;
-          if (c.style.display === "none") return;
-          var cr = c.getBoundingClientRect();
-          cards.push({ el: c, mid: cr.top + cr.height / 2 });
-        });
-
-        // Also include placeholder in positioning
-        var insertBefore = null;
-        for (var i = 0; i < cards.length; i++) {
-          if (ev.clientY < cards[i].mid) {
-            insertBefore = cards[i].el;
-            break;
-          }
-        }
-
-        // Show drop indicator
-        if (insertBefore) {
-          var ir = insertBefore.getBoundingClientRect();
-          var mainR = main.getBoundingClientRect();
+        // Show the drop indicator above the slot, or below the last card
+        var slot = slotAt(ev.clientY);
+        var last = slots.cards[slots.cards.length - 1];
+        if (slot || last) {
           dropIndicator.style.display = "block";
-          dropIndicator.style.top = ir.top - 2 + "px";
-          dropIndicator.style.left = mainR.left + "px";
-          dropIndicator.style.width = mainR.width + "px";
-        } else if (cards.length > 0) {
-          var last = cards[cards.length - 1].el.getBoundingClientRect();
-          var mainR2 = main.getBoundingClientRect();
-          dropIndicator.style.display = "block";
-          dropIndicator.style.top = last.bottom + 2 + "px";
-          dropIndicator.style.left = mainR2.left + "px";
-          dropIndicator.style.width = mainR2.width + "px";
+          dropIndicator.style.top = (slot ? slot.top - 2 : last.bottom + 2) + "px";
+          dropIndicator.style.left = slots.left + "px";
+          dropIndicator.style.width = slots.width + "px";
         }
       };
 
@@ -1711,25 +1713,11 @@
         handle.removeEventListener("pointermove", onMove);
         handle.removeEventListener("pointerup", onUp);
         handle.removeEventListener("pointercancel", onUp);
+        window.removeEventListener("scroll", forgetSlots, true);
 
         if (dragStarted) {
           // Find drop target
-          var cards = [];
-          $$("[data-card-id]").forEach(function (c) {
-            if (c === dragging || c.dataset.pinned === "true") return;
-            if (c.style.display === "none" && c !== dragging) return;
-            var cr = c.getBoundingClientRect();
-            cards.push({ el: c, mid: cr.top + cr.height / 2 });
-          });
-
-          var insertBefore = null;
-          var lastPointerY = parseInt(dragging.style.top, 10) + offsetY;
-          for (var i = 0; i < cards.length; i++) {
-            if (lastPointerY < cards[i].mid) {
-              insertBefore = cards[i].el;
-              break;
-            }
-          }
+          var slot = slotAt(parseInt(dragging.style.top, 10) + offsetY);
 
           // Remove placeholder
           if (placeholder && placeholder.parentNode) {
@@ -1745,8 +1733,8 @@
           dragging.style.position = "";
 
           // Insert at new position
-          if (insertBefore) {
-            main.insertBefore(dragging, insertBefore);
+          if (slot) {
+            main.insertBefore(dragging, slot.el);
           } else {
             main.appendChild(dragging);
           }
@@ -1758,11 +1746,13 @@
         placeholder = null;
         dragging = null;
         dragStarted = false;
+        slots = null;
       };
 
       handle.addEventListener("pointermove", onMove);
       handle.addEventListener("pointerup", onUp);
       handle.addEventListener("pointercancel", onUp);
+      window.addEventListener("scroll", forgetSlots, true);
     });
   }
 
