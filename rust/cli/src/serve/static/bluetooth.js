@@ -474,9 +474,10 @@ function onNotification(event) {
             }
         }
 
-        ST.addLogEntry(decoded);
+        // The log belongs to the active transport, as the controls do
+        if (ST.isActiveTransport("bluetooth")) ST.addLogEntry(decoded);
     } catch (e) {
-        ST.addLogEntry("Decode error: " + e.message);
+        if (ST.isActiveTransport("bluetooth")) ST.addLogEntry("Decode error: " + e.message);
     }
 }
 
