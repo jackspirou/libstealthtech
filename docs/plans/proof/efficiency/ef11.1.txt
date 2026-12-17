@@ -1,0 +1,44 @@
+EF11.1: split of shared.js by concept, with no behavior change
+
+Commits: aea67df (no-op show step removed), d718b67 (settings.js), a322ccf (layout.js),
+da04124 (profiles.js).
+
+Suite test: serve::tests::the_service_worker_keeps_each_script_that_the_app_page_loads
+(added in d718b67). It was red before each change of the file list:
+  settings: panicked at rust/cli/src/serve/mod.rs:273:13: settings.js
+            test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out
+  layout:   panicked at rust/cli/src/serve/mod.rs:274:13: layout.js
+            test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out
+  profiles: panicked at rust/cli/src/serve/mod.rs:275:13: profiles.js
+            test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out
+Green after each change: cargo test -p stealthtech-tools
+  test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+Probe 1: page behavior in Chrome before and after each move
+  The 16 probe outputs (UI probe 1 and 2, the final probe, and five race probes, each on
+  the server page and on the exported page) were compared with the outputs of the build
+  before the split. The probes use the device object of the probe (no radio), a chooser
+  stub, and the ga-disable flag.
+  no-op commit: 16 of 16 equal
+  settings.js:  16 of 16 equal
+  layout.js:    16 of 16 equal
+  profiles.js:  16 of 16 equal
+
+Probe 2: names that a page script uses but does not define (tsc --allowJs --checkJs)
+  shared.js: StealthTech (4, in handlers of its own markup), gtag (2)
+  settings.js: StealthTech (4, in handlers of its own markup)
+  profiles.js, layout.js, app.js, bluetooth.js: none
+  Unused locals (--noUnusedLocals): none in each file.
+
+Measurement: sizes in bytes, raw / gzip -9
+                          before (9096277)       after (da04124)
+  shared.js               65,890 / 15,563        41,073 / 10,467
+  the four page scripts   65,890 / 15,563        70,047 / 18,098
+  app page                6 files                9 files
+                          202,850 / 53,092       207,104 / 55,557
+  exported site           18 files               21 files
+                          310,802 / 90,889       315,096 / 93,185
+  release binary          4,583,312              4,599,840
+  Lines: shared.js 1,200, profiles.js 454, layout.js 352, settings.js 100.
+  Cost of the split: three more script requests and 2,465 more gzip bytes on the first
+  load of the page. The service worker keeps each file, so a later load uses no network.

@@ -1102,13 +1102,13 @@
 
   <section id="current-resume-state">
     <h2>Current resume state</h2>
-    <p>Updated: 2026-12-17T14:56Z.</p>
+    <p>Updated: 2026-12-17T15:36Z.</p>
     <table>
       <thead><tr><th>Field</th><th>Current state</th></tr></thead>
       <tbody>
-        <tr><td>Next action</td><td>EF11.1: split <code>shared.js</code> by concept with no behavior change. Then EF11.2 to EF11.9 in ledger order.</td></tr>
-        <tr><td>In progress</td><td>EF11.1.</td></tr>
-        <tr><td>Worktree</td><td><code>.worktrees/followup</code>, branch <code>followup-fixes</code>, created from 4a30ea3, not pushed.</td></tr>
+        <tr><td>Next action</td><td>EF11.2 to EF11.4: the BLE session lifecycle of the server and the reconnect of the core. Then EF11.5 to EF11.9 in ledger order.</td></tr>
+        <tr><td>In progress</td><td>EF11.2.</td></tr>
+        <tr><td>Worktree</td><td><code>.worktrees/followup</code>, branch <code>followup-fixes</code>, created from 4a30ea3, not pushed. Head da04124 plus plan commits.</td></tr>
         <tr><td>Verification</td><td>At 4a30ea3: CI run 50079962872 green (check, release build, deploy). Live site checked in Chrome with a device object made by the probe. No hardware connection: each path with a connected device is UNVERIFIED. The release workflow did not run: UNVERIFIED.</td></tr>
         <tr><td>Running processes</td><td>None.</td></tr>
         <tr><td>Required reads</td><td>The task block of the next task. <a href="#invariants">Invariants</a>.</td></tr>
@@ -1311,8 +1311,8 @@
         <tr id="EF9.2" data-status="done"><td>EF9.2</td><td>Review gate: <code>autoreview</code>.</td><td><code>done</code></td><td><code>autoreview --gate pre-pr --mode auto --base master</code> on <code>eb88341</code> (bundle base <code>fc74122</code>). Reviewer: Codex <code>gpt-6.3-astra</code>, thinking high, 2 passes, 609,546 prompt bytes. Verdict: clean exit <code>0</code>, 0 findings at the default priority P0, overall &quot;patch is correct&quot; (0.95 and 0.96). No fix was necessary. The reviewer names two limits of its evidence: no connected device and no workflow run.</td></tr>
         <tr id="EF9.3" data-status="done"><td>EF9.3</td><td>Council review.</td><td><code>done</code></td><td>Rounds: 2. Round 1 at <code>bd4fd58</code>: GPT-6.1 Sol 8/10, Claude Opus 5.5 8/10, Gemini Neon 8.5/10. Round 2 at <code>b8188df</code>: GPT-6.1 Sol 8/10, Claude Opus 5.5 8/10, Gemini Neon 9/10. Fixes for the confirmed findings at <code>4d4d3e3</code> (round 1, 5 work commits) and <code>8cee791</code> (round 2, 3 work commits). One more defect of the same class, found by inspection after round 2, fixed at <code>9096277</code> (a profile click showed no queued report first). At <code>9096277</code>: <code>make wasm-embed</code>, <code>make ci</code> (104 tests), and <code>make release</code>: exit 0. <code>actionlint</code>: exit 0 at <code>8cee791</code>; no workflow file changed after it. No round 3: no material defect with an action is open. No member reviewed the 4 work commits after <code>b8188df</code>; they have probe evidence. Open for the owner: the worker update trade-off (Sol disagrees with the decision). Findings, decisions, and probes: <code>proof/efficiency/ef9.3.txt</code>.</td></tr>
         <tr id="EF10.1" data-status="done"><td>EF10.1</td><td>Delivery of pull request 1: <code>autoreview</code> gate on the final commit, push, pull request, green CI, merge, Pages deploy, check of the live site.</td><td><code>done</code></td><td>Pull request 1 (<a href="https://github.com/jackspirou/libstealthtech/pull/1">#1</a>): <code>autoreview</code> pre-PR gate clean at 79e70eb (codex <code>gpt-6.3-astra</code>, 2 passes, 0 findings). CI on the pull request: 2 jobs success. Merge commit 4a30ea3 (D6). CI run 50079962872 on <code>master</code>: 3 jobs success, with the Pages deploy. Live site: 15 files give 200, the second load comes from the worker cache, the probe with a device object passes, 0 page errors. Proof: <a href="proof/efficiency/ef10.1.txt">ef10.1.txt</a>.</td></tr>
-        <tr id="EF11.1" data-status="in_progress"><td>EF11.1</td><td>Page: split <code>shared.js</code> by concept, with no behavior change.</td><td><code>in_progress</code></td><td></td></tr>
-        <tr id="EF11.2" data-status="todo"><td>EF11.2</td><td>Server: a dropped connect request leaves no link and no adapter scan.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF11.1" data-status="done"><td>EF11.1</td><td>Page: split <code>shared.js</code> by concept, with no behavior change.</td><td><code>done</code></td><td>Commits aea67df, d718b67, a322ccf, da04124. <code>shared.js</code> 1,881 to 1,200 lines; new <code>profiles.js</code> 454, <code>layout.js</code> 352, <code>settings.js</code> 100. Suite test <code>the_service_worker_keeps_each_script_that_the_app_page_loads</code> red before each file list change (<code>settings.js</code>, <code>layout.js</code>, <code>profiles.js</code>), then <code>cargo test -p stealthtech-tools</code>: 10 passed, 0 failed. Browser probes: 16 of 16 outputs equal to the build before the split, after each move. Cost: three more script requests and 2,465 more gzip bytes on the first load. Proof: <code>proof/efficiency/ef11.1.txt</code>.</td></tr>
+        <tr id="EF11.2" data-status="in_progress"><td>EF11.2</td><td>Server: a dropped connect request leaves no link and no adapter scan.</td><td><code>in_progress</code></td><td></td></tr>
         <tr id="EF11.3" data-status="todo"><td>EF11.3</td><td>Core and server: a link loss gives <code>connected: false</code>, and a reconnect restores the notifications.</td><td><code>todo</code></td><td></td></tr>
         <tr id="EF11.4" data-status="todo"><td>EF11.4</td><td>Server: the WebSocket messages agree with the session during a connect and after a disconnect.</td><td><code>todo</code></td><td></td></tr>
         <tr id="EF11.5" data-status="todo"><td>EF11.5</td><td>Page: slider press with no move, the double "Connection failed:" text, the Bluetooth log with no transport check, the collapse write, the promises of the retire worker.</td><td><code>todo</code></td><td></td></tr>
@@ -1928,6 +1928,7 @@ each result with the UNVERIFIED items and each open decision.</code></pre>
         <tr><td>2026-12-17T14:39Z</td><td>Plan</td><td>The user asked for the push, the pull request, the merge, and the deploy, then for a fix of each open finding and a cleanup. Added EF10.1, EF11.1 to EF11.10, and EF12.1. The cleanup task has the new ID EF12.2 and waits for pull request 2. Decisions D6 to D8.</td><td>This commit</td></tr>
         <tr><td>2026-12-17T14:56Z</td><td>EF10.1</td><td>Pull request 1 merged and deployed; live site checked</td><td>4a30ea3, run 50079962872, ef10.1.txt</td></tr>
         <tr><td>2026-12-17T14:56Z</td><td>EF11.1</td><td>Started in <code>.worktrees/followup</code></td><td>branch <code>followup-fixes</code> from 4a30ea3</td></tr>
+        <tr><td>2026-12-17T15:36Z</td><td>EF11.1</td><td>Split of <code>shared.js</code> in four commits</td><td>16 of 16 probe outputs equal after each move; CLI tests 10 passed</td></tr>
       </tbody>
     </table>
   </section>
