@@ -307,14 +307,33 @@
 
   // ---------- Controls enabled/disabled ----------
 
-  function setControlsEnabled(enabled, opts) {
-    var skipPower = opts && opts.skipPower;
+  // The connection and the power state that the UI shows. Each is null until
+  // a transport reports it.
+  var deviceConnected = null;
+  var devicePoweredOn = null;
+
+  // The controls work only with a connected device. In standby, only the
+  // power button works. Until the device reports its power state, the
+  // controls show as enabled, but their handlers wait for the report.
+  function controlsEnabled() {
+    return deviceConnected === true && devicePoweredOn !== false;
+  }
+
+  var shownControls = null;
+
+  function applyControlState() {
+    var next = deviceConnected !== true ? "off" : controlsEnabled() ? "on" : "standby";
+    if (next === shownControls) return;
+    shownControls = next;
+    setControlsEnabled(next === "on", next !== "off");
+  }
+
+  function setControlsEnabled(enabled, powerEnabled) {
     Object.keys(sliders).forEach(function (key) {
       sliders[key].el.disabled = !enabled;
     });
     Object.keys(toggles).forEach(function (key) {
-      if (skipPower && key === "power") return;
-      toggles[key].el.disabled = !enabled;
+      toggles[key].el.disabled = key === "power" ? !powerEnabled : !enabled;
     });
     $$("[data-input]").forEach(function (btn) {
       btn.disabled = !enabled;
@@ -338,19 +357,7 @@
   }
 
   // Start with controls disabled
-  setControlsEnabled(false);
-
-  // ---------- Standby mode (power off) ----------
-
-  // Authoritative power state flag, distinct from the DOM attribute
-  // which may not be set before the first Power notification arrives.
-  var devicePoweredOn = false;
-
-  function setStandbyMode(standby) {
-    if (devicePoweredOn === !standby) return;
-    devicePoweredOn = !standby;
-    setControlsEnabled(!standby, { skipPower: true });
-  }
+  applyControlState();
 
   // ---------- UI state updates ----------
 
@@ -405,71 +412,84 @@
     pit: "Pit",
   };
 
+  var shownDeviceName = null;
+
+  // Show a report of the connection state. A transport sends the state with
+  // each update, so only a change has an effect. A transport also changes the
+  // connection card when it starts a connection or when a connection fails.
+  // Thus the state of the card is a part of the comparison.
+  function showConnection(connected, name) {
+    var card = connected ? "connected" : "disconnected";
+    var changed = connected !== deviceConnected || !connectionPanel || connectionPanel.dataset.state !== card;
+    if (!changed && name === shownDeviceName) return;
+    deviceConnected = connected;
+    shownDeviceName = name;
+
+    if (connected) {
+      statusDot.className = "status-dot connected";
+      statusText.innerHTML =
+        "Connected" + (name ? ' <span class="status-device-name">- ' + escapeHtml(name) + "</span>" : "");
+      document.title = "Connected" + (name ? " - " + name : "") + " | StealthTech";
+
+      // Update card state
+      if (connectionPanel) connectionPanel.dataset.state = "connected";
+      if (connectedDevice) connectedDevice.style.display = "";
+
+      // Hide connecting indicators and connection controls for both modes
+      if (btConnectingIndicator) btConnectingIndicator.style.display = "none";
+      if (btConnectionControls) btConnectionControls.style.display = "none";
+      if (srvConnectingIndicator) srvConnectingIndicator.style.display = "none";
+      if (srvConnectionControls) srvConnectionControls.style.display = "none";
+
+      // Hide saved device rows, labels, and "or" dividers while connected
+      var ssd = $("#server-saved-device");
+      var sod = $("#server-scan-divider");
+      var bsd = $("#bt-saved-device");
+      var bod = $("#bt-scan-divider");
+      if (ssd) ssd.style.display = "none";
+      if (sod) sod.style.display = "none";
+      if (bsd) bsd.style.display = "none";
+      if (bod) bod.style.display = "none";
+
+      // Set device name in the connected panel
+      if (connDeviceName) connDeviceName.textContent = name || "StealthTech Device";
+      if (connectionSummary) connectionSummary.innerHTML = '<span class="card-summary-dot connected"></span>' + escapeHtml(name || "Connected");
+      if (changed) trackEvent("device_connected", { device_name: name || undefined, transport: activeMode });
+    } else {
+      statusDot.className = "status-dot";
+      statusText.textContent = "Disconnected";
+      if (connectionSummary) connectionSummary.innerHTML = '<span class="card-summary-dot"></span>Disconnected';
+      trackEvent("device_disconnected");
+      devicePoweredOn = null;
+      _defaultInitialized = false;
+      defaultProfile = null;
+      _endTransition();
+      _profileGeneration++;
+      saveActiveProfileName(null);
+      renderProfiles();
+      document.title = "StealthTech Remote";
+
+      // Update card state
+      if (connectionPanel) connectionPanel.dataset.state = "disconnected";
+      if (connectedDevice) connectedDevice.style.display = "none";
+
+      // Hide connecting indicators, restore connection controls for both modes
+      if (btConnectingIndicator) btConnectingIndicator.style.display = "none";
+      if (btConnectionControls) btConnectionControls.style.display = "";
+      if (srvConnectingIndicator) srvConnectingIndicator.style.display = "none";
+      if (srvConnectionControls) srvConnectionControls.style.display = "";
+
+      // Clear firmware text and hide update banner
+      if (connFwText) connFwText.textContent = "";
+      if (fwBanner) fwBanner.style.display = "none";
+    }
+  }
+
   function updateUI(state) {
     if (!state) return;
 
-    // Connection status
     if (state.connected != null) {
-      if (state.connected) {
-        statusDot.className = "status-dot connected";
-        statusText.innerHTML =
-          "Connected" + (state.name ? ' <span class="status-device-name">- ' + escapeHtml(state.name) + "</span>" : "");
-        setControlsEnabled(true);
-        document.title = "Connected" + (state.name ? " - " + state.name : "") + " | StealthTech";
-
-        // Update card state
-        if (connectionPanel) connectionPanel.dataset.state = "connected";
-        if (connectedDevice) connectedDevice.style.display = "";
-
-        // Hide connecting indicators and connection controls for both modes
-        if (btConnectingIndicator) btConnectingIndicator.style.display = "none";
-        if (btConnectionControls) btConnectionControls.style.display = "none";
-        if (srvConnectingIndicator) srvConnectingIndicator.style.display = "none";
-        if (srvConnectionControls) srvConnectionControls.style.display = "none";
-
-        // Hide saved device rows, labels, and "or" dividers while connected
-        var ssd = $("#server-saved-device");
-        var sod = $("#server-scan-divider");
-        var bsd = $("#bt-saved-device");
-        var bod = $("#bt-scan-divider");
-        if (ssd) ssd.style.display = "none";
-        if (sod) sod.style.display = "none";
-        if (bsd) bsd.style.display = "none";
-        if (bod) bod.style.display = "none";
-
-        // Set device name in the connected panel
-        if (connDeviceName) connDeviceName.textContent = state.name || "StealthTech Device";
-        if (connectionSummary) connectionSummary.innerHTML = '<span class="card-summary-dot connected"></span>' + escapeHtml(state.name || "Connected");
-        trackEvent("device_connected", { device_name: state.name, transport: activeMode });
-      } else {
-        statusDot.className = "status-dot";
-        statusText.textContent = "Disconnected";
-        if (connectionSummary) connectionSummary.innerHTML = '<span class="card-summary-dot"></span>Disconnected';
-        trackEvent("device_disconnected");
-        setControlsEnabled(false);
-        devicePoweredOn = false;
-        _defaultInitialized = false;
-        defaultProfile = null;
-        _endTransition();
-        _profileGeneration++;
-        saveActiveProfileName(null);
-        renderProfiles();
-        document.title = "StealthTech Remote";
-
-        // Update card state
-        if (connectionPanel) connectionPanel.dataset.state = "disconnected";
-        if (connectedDevice) connectedDevice.style.display = "none";
-
-        // Hide connecting indicators, restore connection controls for both modes
-        if (btConnectingIndicator) btConnectingIndicator.style.display = "none";
-        if (btConnectionControls) btConnectionControls.style.display = "";
-        if (srvConnectingIndicator) srvConnectingIndicator.style.display = "none";
-        if (srvConnectionControls) srvConnectionControls.style.display = "";
-
-        // Clear firmware text and hide update banner
-        if (connFwText) connFwText.textContent = "";
-        if (fwBanner) fwBanner.style.display = "none";
-      }
+      showConnection(!!state.connected, state.connected ? state.name || null : null);
     }
 
     // Device-level toggles — always apply, even during profile transitions.
@@ -477,8 +497,10 @@
     if (state.power != null) {
       toggles.power.el.classList.toggle("active", !!state.power);
       toggles.power.el.setAttribute("aria-pressed", state.power);
-      setStandbyMode(!state.power);
+      // A report that comes with no connection says nothing about the next device
+      if (deviceConnected === true) devicePoweredOn = !!state.power;
     }
+    applyControlState();
     if (state.mute != null) {
       toggles.mute.el.classList.toggle("active", !!state.mute);
       toggles.mute.el.setAttribute("aria-pressed", state.mute);
@@ -1065,7 +1087,7 @@
       var btn = document.createElement("button");
       btn.className = "btn btn-option";
       btn.textContent = p.name;
-      btn.disabled = !devicePoweredOn;
+      btn.disabled = !controlsEnabled();
       btn.addEventListener("click", function () {
         if (activeProfileName === p.name) {
           saveActiveProfileName(null);
