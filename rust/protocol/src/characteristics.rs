@@ -60,6 +60,17 @@ pub const STEALTHTECH_DEVICE_NAMES: &[&str] = &[
     "ee4034",
 ];
 
+/// Return `true` when an advertised name belongs to a StealthTech center channel.
+///
+/// The match ignores case and accepts a name that contains one of
+/// [`STEALTHTECH_DEVICE_NAMES`].
+pub fn is_stealthtech_name(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    STEALTHTECH_DEVICE_NAMES
+        .iter()
+        .any(|pattern| lower.contains(pattern))
+}
+
 /// Maximum volume level (0-36 scale, NOT 0-100).
 /// Confirmed by homebridge-lovesac-stealthtech.
 pub const MAX_VOLUME: u8 = 36;
@@ -287,3 +298,26 @@ pub const MODEL_SOUND_CHARGE_SIDE_R: &str = "GE0177";
 pub const MODEL_SATELLITE_SIDE: &str = "GE7065";
 pub const MODEL_REMOTE: &str = "EE3531";
 pub const MODEL_CHARGING_PAD: &str = "QST008A";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stealthtech_name_rule_accepts_known_names_and_rejects_others() {
+        let cases = [
+            ("StealthTech Sound + Charge", true),
+            ("LOVESAC", true),
+            ("Stealth Tech", true),
+            ("Sound+Charge", true),
+            ("HK_Lovesac_01", true),
+            ("EE4034", true),
+            ("JBL Flip 5", false),
+            ("Stealth", false),
+            ("", false),
+        ];
+        for (name, expected) in cases {
+            assert_eq!(is_stealthtech_name(name), expected, "name: {name:?}");
+        }
+    }
+}

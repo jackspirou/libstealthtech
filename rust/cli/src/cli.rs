@@ -25,7 +25,8 @@ struct Cli {
     #[command(subcommand)]
     command: Commands,
 
-    /// BLE scan duration in seconds.
+    /// BLE scan time limit in seconds. A command that connects stops the
+    /// scan when it finds the device.
     #[arg(long, default_value = "5")]
     scan_timeout: u64,
 
@@ -314,21 +315,20 @@ async fn main() -> anyhow::Result<()> {
 
 /// Scan for and connect to a StealthTech device.
 ///
-/// When `--address` is provided, scans all BLE devices (not just StealthTech)
+/// The scan stops when the device shows, so `--scan-timeout` is only the
+/// upper limit. When `--address` is provided, the device can have any name,
 /// so devices with non-standard names can still be found by address.
 async fn find_and_connect(cli: &Cli) -> anyhow::Result<StealthTechDevice> {
     let scanner = Scanner::new().await?;
     let timeout = Duration::from_secs(cli.scan_timeout);
 
     let device = if let Some(ref addr) = cli.address {
-        let devices = scanner.scan_all(timeout).await?;
-        devices
-            .into_iter()
-            .find(|d| d.address.to_lowercase() == addr.to_lowercase())
+        scanner
+            .find_by_address(addr, timeout)
+            .await?
             .ok_or_else(|| anyhow::anyhow!("Device with address {} not found", addr))?
     } else {
-        let devices = scanner.scan(timeout).await?;
-        devices.into_iter().next().ok_or_else(|| {
+        scanner.find_first(timeout).await?.ok_or_else(|| {
             anyhow::anyhow!(
                 "No StealthTech devices found. Make sure your center channel is powered on \
                      and nearby, or use --address to specify a device."
