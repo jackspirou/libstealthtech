@@ -69,13 +69,18 @@ enum ScanTarget<'a> {
     StealthTech,
     /// The device with this address or platform identifier, with any name.
     Address(&'a str),
+    /// The device with this address, when it also has a StealthTech name.
+    StealthTechAddress(&'a str),
 }
 
 impl ScanTarget<'_> {
     fn matches(self, device: &DiscoveredDevice) -> bool {
+        let has_stealthtech_name = || device.name.as_deref().is_some_and(is_stealthtech_name);
+        let has_address = |wanted: &str| device.address.eq_ignore_ascii_case(wanted);
         match self {
-            ScanTarget::StealthTech => device.name.as_deref().is_some_and(is_stealthtech_name),
-            ScanTarget::Address(wanted) => device.address.eq_ignore_ascii_case(wanted),
+            ScanTarget::StealthTech => has_stealthtech_name(),
+            ScanTarget::Address(wanted) => has_address(wanted),
+            ScanTarget::StealthTechAddress(wanted) => has_address(wanted) && has_stealthtech_name(),
         }
     }
 }
@@ -188,6 +193,23 @@ impl Scanner {
     ) -> anyhow::Result<Option<DiscoveredDevice>> {
         info!(?timeout, address, "Scanning for one device by address");
         self.find(ScanTarget::Address(address), timeout).await
+    }
+
+    /// Scan until the StealthTech device with `address` shows, or until
+    /// `timeout`.
+    ///
+    /// Unlike [`Scanner::find_by_address`], the device must also have a
+    /// StealthTech name, as each result of [`Scanner::scan`] has. Use it to
+    /// connect again to a device from an earlier scan. An address from an
+    /// external caller cannot select a different type of device.
+    pub async fn find_stealthtech_by_address(
+        &self,
+        address: &str,
+        timeout: Duration,
+    ) -> anyhow::Result<Option<DiscoveredDevice>> {
+        info!(?timeout, address, "Scanning for one StealthTech device");
+        self.find(ScanTarget::StealthTechAddress(address), timeout)
+            .await
     }
 
     /// Scan until `target` shows or `timeout` ends, then stop the scan.

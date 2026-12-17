@@ -219,7 +219,7 @@ impl StealthTechBleDevice {
             let scanner = libstealthtech_core::ble::scanner::Scanner::new().await?;
             // The scan stops when the device shows. 10 seconds is the upper limit.
             let discovered = scanner
-                .find_by_address(&address, Duration::from_secs(10))
+                .find_stealthtech_by_address(&address, Duration::from_secs(10))
                 .await?
                 .ok_or_else(|| {
                     anyhow::anyhow!("Device with address '{}' not found during scan", address)

@@ -9,6 +9,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
+use libstealthtech_core::ble::scanner::DiscoveredDevice;
 use libstealthtech_core::device::StealthTechDevice;
 use libstealthtech_core::protocol::characteristics::{
     LATEST_DSP_VERSION, LATEST_EQ_VERSION, LATEST_MCU_VERSION,
@@ -248,28 +249,64 @@ async fn scan_devices(State(state): State<AppState>) -> impl IntoResponse {
     }
 }
 
+/// Time limit of the search for a device that is not in the scan results.
+///
+/// The search stops when the device shows, so the limit costs time only when
+/// the device is absent. A measured center channel took from 2.4 s to 18.8 s
+/// to show, and it showed in 16 of 16 searches with a 20 s limit.
+const CONNECT_SEARCH_LIMIT: Duration = Duration::from_secs(20);
+
+/// Take the device with `address` for a connect.
+///
+/// The scan results have the device when the page scanned first. They do not
+/// have it for a reconnect, because a connect removes its entry. In that case
+/// a search on the same adapter finds the device and stops when the device
+/// shows, so the page does not need a full scan first.
+async fn take_discovered(
+    state: &AppState,
+    address: &str,
+) -> anyhow::Result<Option<DiscoveredDevice>> {
+    {
+        let mut cached = state.scanned_devices.lock().await;
+        if let Some(index) = cached
+            .iter()
+            .position(|d| d.address.eq_ignore_ascii_case(address))
+        {
+            return Ok(Some(cached.remove(index)));
+        }
+        // `scan_devices` locks the scanner before the scan results. Release
+        // the scan results here before the scanner lock, so that the two
+        // handlers cannot wait for each other.
+    }
+
+    let scanner = state.scanner.lock().await;
+    scanner
+        .find_stealthtech_by_address(address, CONNECT_SEARCH_LIMIT)
+        .await
+}
+
 /// POST /api/connect -- connect to a device by BLE address.
 async fn connect_device(
     State(state): State<AppState>,
     Json(payload): Json<ConnectRequest>,
 ) -> impl IntoResponse {
-    // Look up peripheral from cached scan results (avoids a second scan
-    // that would create new Peripheral objects without CoreBluetooth context).
-    let mut cached = state.scanned_devices.lock().await;
-    let idx = cached
-        .iter()
-        .position(|d| d.address.to_lowercase() == payload.address.to_lowercase());
-    let discovered = match idx {
-        Some(i) => cached.remove(i),
-        None => {
+    let discovered = match take_discovered(&state, &payload.address).await {
+        Ok(Some(discovered)) => discovered,
+        Ok(None) => {
             return (
                 StatusCode::NOT_FOUND,
                 Json(serde_json::json!({ "error": "Device not found in scan results. Please scan again." })),
             )
                 .into_response();
         }
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": format!("{}", e) })),
+            )
+                .into_response();
+        }
     };
-    drop(cached);
 
     let mut device = match StealthTechDevice::connect(discovered).await {
         Ok(d) => d,

@@ -173,7 +173,7 @@
         setServerConnecting("Reconnecting to " + (lastDevice.name || lastDevice.address) + "...");
 
         try {
-            await apiGet("/api/devices");
+            // The server finds the device by address, so no scan is necessary.
             await connectToDevice(lastDevice.address);
         } catch (e) {
             ST.showError("Reconnect failed: " + e.message);
