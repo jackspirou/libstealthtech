@@ -1,3 +1,5 @@
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
 use btleplug::api::WriteType;
 use tracing::{info, warn};
 
@@ -5,6 +7,36 @@ use crate::ble::connection::{Connection, ConnectionConfig};
 use crate::ble::scanner::DiscoveredDevice;
 use libstealthtech_protocol::DeviceState;
 use libstealthtech_protocol::commands::*;
+
+/// The last known state of one device, shared by its writers and readers.
+///
+/// A [`StealthTechDevice`] writes to it after each command. A task that
+/// reads the notification stream writes to the same state with
+/// [`SharedDeviceState::apply_response`]. A reader takes a
+/// [`SharedDeviceState::snapshot`]. No caller waits for a BLE operation.
+#[derive(Debug, Clone, Default)]
+pub struct SharedDeviceState(Arc<Mutex<DeviceState>>);
+
+impl SharedDeviceState {
+    /// A copy of the state at this time.
+    pub fn snapshot(&self) -> DeviceState {
+        self.lock().clone()
+    }
+
+    /// Update the state from one decoded notification.
+    pub fn apply_response(&self, response: &Response) {
+        self.lock().apply_response(response);
+    }
+
+    fn update(&self, change: impl FnOnce(&mut DeviceState)) {
+        change(&mut self.lock());
+    }
+
+    fn lock(&self) -> MutexGuard<'_, DeviceState> {
+        // Each writer sets full fields, so the state is valid after a panic.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 /// High-level interface to a StealthTech Sound + Charge system.
 ///
@@ -34,7 +66,7 @@ pub struct StealthTechDevice {
     connection: Connection,
     device_name: Option<String>,
     device_address: String,
-    state: DeviceState,
+    state: SharedDeviceState,
 }
 
 impl StealthTechDevice {
@@ -55,7 +87,7 @@ impl StealthTechDevice {
             connection,
             device_name: device.name,
             device_address: device.address,
-            state: DeviceState::default(),
+            state: SharedDeviceState::default(),
         })
     }
 
@@ -76,14 +108,22 @@ impl StealthTechDevice {
         self.connection.state()
     }
 
-    /// Get a snapshot of the last known device state.
-    pub fn state(&self) -> &DeviceState {
-        &self.state
+    /// Whether the BLE link to the device is up.
+    pub async fn is_connected(&self) -> bool {
+        self.connection.is_connected().await
     }
 
-    /// Get a mutable reference to the device state for applying notification updates.
-    pub fn state_mut(&mut self) -> &mut DeviceState {
-        &mut self.state
+    /// Get a snapshot of the last known device state.
+    pub fn state(&self) -> DeviceState {
+        self.state.snapshot()
+    }
+
+    /// Get the state that this device writes to.
+    ///
+    /// Apply each notification to it to keep it current. A holder can read
+    /// it while a command of this device is in progress.
+    pub fn shared_state(&self) -> SharedDeviceState {
+        self.state.clone()
     }
 
     /// Discover and dump the full GATT profile (for reverse engineering).
@@ -103,28 +143,28 @@ impl StealthTechDevice {
     /// Set the master volume (0-36).
     pub async fn set_volume(&mut self, volume: u8) -> anyhow::Result<()> {
         self.send_command(Command::SetVolume(volume)).await?;
-        self.state.volume = Some(volume);
+        self.state.update(|s| s.volume = Some(volume));
         Ok(())
     }
 
     /// Mute or unmute the system.
     pub async fn set_mute(&mut self, muted: bool) -> anyhow::Result<()> {
         self.send_command(Command::SetMute(muted)).await?;
-        self.state.mute = Some(muted);
+        self.state.update(|s| s.mute = Some(muted));
         Ok(())
     }
 
     /// Set the audio input source.
     pub async fn set_input(&mut self, input: Input) -> anyhow::Result<()> {
         self.send_command(Command::SetInput(input)).await?;
-        self.state.input = Some(input);
+        self.state.update(|s| s.input = Some(input));
         Ok(())
     }
 
     /// Set the sound preset/mode.
     pub async fn set_sound_mode(&mut self, mode: SoundMode) -> anyhow::Result<()> {
         self.send_command(Command::SetSoundMode(mode)).await?;
-        self.state.sound_mode = Some(mode);
+        self.state.update(|s| s.sound_mode = Some(mode));
         Ok(())
     }
 
@@ -135,28 +175,28 @@ impl StealthTechDevice {
     /// Set bass level (0-20).
     pub async fn set_bass(&mut self, level: u8) -> anyhow::Result<()> {
         self.send_command(Command::SetBass(level)).await?;
-        self.state.bass = Some(level);
+        self.state.update(|s| s.bass = Some(level));
         Ok(())
     }
 
     /// Set treble level (0-20).
     pub async fn set_treble(&mut self, level: u8) -> anyhow::Result<()> {
         self.send_command(Command::SetTreble(level)).await?;
-        self.state.treble = Some(level);
+        self.state.update(|s| s.treble = Some(level));
         Ok(())
     }
 
     /// Set center channel volume offset (0-30).
     pub async fn set_center_volume(&mut self, level: u8) -> anyhow::Result<()> {
         self.send_command(Command::SetCenterVolume(level)).await?;
-        self.state.center_volume = Some(level);
+        self.state.update(|s| s.center_volume = Some(level));
         Ok(())
     }
 
     /// Set L/R speaker balance (0-100, 50=center).
     pub async fn set_balance(&mut self, balance: u8) -> anyhow::Result<()> {
         self.send_command(Command::SetBalance(balance)).await?;
-        self.state.balance = Some(balance);
+        self.state.update(|s| s.balance = Some(balance));
         Ok(())
     }
 
@@ -164,7 +204,7 @@ impl StealthTechDevice {
     pub async fn set_rear_channel_volume(&mut self, level: u8) -> anyhow::Result<()> {
         self.send_command(Command::SetRearChannelVolume(level))
             .await?;
-        self.state.rear_channel_volume = Some(level);
+        self.state.update(|s| s.rear_channel_volume = Some(level));
         Ok(())
     }
 
@@ -175,7 +215,7 @@ impl StealthTechDevice {
     /// Toggle Quiet Couch Mode.
     pub async fn set_quiet_couch(&mut self, enabled: bool) -> anyhow::Result<()> {
         self.send_command(Command::SetQuietCouch(enabled)).await?;
-        self.state.quiet_couch = Some(enabled);
+        self.state.update(|s| s.quiet_couch = Some(enabled));
         Ok(())
     }
 
@@ -186,21 +226,21 @@ impl StealthTechDevice {
     /// Set the fabric covering type for acoustic tuning (byte ID).
     pub async fn set_fabric(&mut self, fabric_id: u8) -> anyhow::Result<()> {
         self.send_command(Command::SetFabric(fabric_id)).await?;
-        self.state.fabric = Some(fabric_id);
+        self.state.update(|s| s.fabric = Some(fabric_id));
         Ok(())
     }
 
     /// Set the Sactionals configuration shape for surround calibration.
     pub async fn set_config_shape(&mut self, shape: ConfigShape) -> anyhow::Result<()> {
         self.send_command(Command::SetConfigShape(shape)).await?;
-        self.state.config_shape = Some(shape);
+        self.state.update(|s| s.config_shape = Some(shape));
         Ok(())
     }
 
     /// Set the arm type.
     pub async fn set_arm_type(&mut self, arm_type: u8) -> anyhow::Result<()> {
         self.send_command(Command::SetArmType(arm_type)).await?;
-        self.state.arm_type = Some(arm_type);
+        self.state.update(|s| s.arm_type = Some(arm_type));
         Ok(())
     }
 
@@ -211,7 +251,7 @@ impl StealthTechDevice {
     /// Power on or enter standby.
     pub async fn set_power(&mut self, on: bool) -> anyhow::Result<()> {
         self.send_command(Command::SetPower(on)).await?;
-        self.state.power = Some(on);
+        self.state.update(|s| s.power = Some(on));
         Ok(())
     }
 

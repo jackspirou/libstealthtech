@@ -9,6 +9,7 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use btleplug::api::ValueNotification;
+use futures::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
@@ -21,7 +22,7 @@ use libstealthtech_core::protocol::characteristics::{
 use libstealthtech_core::protocol::commands::{ConfigShape, Input, Response, SoundMode};
 use uuid::Uuid;
 
-use super::state::AppState;
+use super::state::{AppState, DeviceView};
 
 // ============================================================================
 // Response types
@@ -68,7 +69,11 @@ struct FirmwareStatusResponse {
 
 impl DeviceStateResponse {
     fn from_device(device: &StealthTechDevice) -> Self {
-        Self::connected(device.name(), device.address(), device.state())
+        Self::connected(device.name(), device.address(), &device.state())
+    }
+
+    fn from_view(view: &DeviceView) -> Self {
+        Self::connected(view.name.as_deref(), &view.address, &view.state.snapshot())
     }
 
     /// The response for a connected device with this name, address, and state.
@@ -155,7 +160,7 @@ struct NotificationMessage {
     uuid: Uuid,
     hex: String,
     decoded: String,
-    state: Option<DeviceStateResponse>,
+    state: DeviceStateResponse,
 }
 
 /// Build the WebSocket message for one BLE notification.
@@ -163,7 +168,7 @@ fn notification_message(
     uuid: Uuid,
     value: &[u8],
     response: &Response,
-    state: Option<DeviceStateResponse>,
+    state: DeviceStateResponse,
 ) -> serde_json::Result<String> {
     serde_json::to_string(&NotificationMessage {
         kind: "notification",
@@ -174,23 +179,38 @@ fn notification_message(
     })
 }
 
-/// Send one BLE notification to the WebSocket clients.
+/// Apply one BLE notification to the device state, then send it to the
+/// WebSocket clients.
 ///
-/// With no client, the message and the state for it are not built. Each
-/// client gets the same buffer, so the message is serialized one time.
-fn publish_notification(
+/// With no client, the message is not built, but the state stays current.
+/// Each client gets the same buffer, so the message is serialized one time.
+fn handle_notification(
     tx: &broadcast::Sender<Utf8Bytes>,
+    view: &DeviceView,
     notification: &ValueNotification,
-    response: &Response,
-    state: impl FnOnce() -> Option<DeviceStateResponse>,
 ) {
+    let response = Response::decode(notification.uuid, &notification.value);
+    view.state.apply_response(&response);
+
     if tx.receiver_count() == 0 {
         return;
     }
-    match notification_message(notification.uuid, &notification.value, response, state()) {
+    let state = DeviceStateResponse::from_view(view);
+    match notification_message(notification.uuid, &notification.value, &response, state) {
         // An error means that each client went away after the check above.
         Ok(text) => drop(tx.send(text.into())),
         Err(e) => tracing::warn!(error = %e, "Failed to build the notification message"),
+    }
+}
+
+/// Handle each notification of the connected device until its session ends.
+async fn forward_notifications(
+    mut stream: impl Stream<Item = ValueNotification> + Unpin,
+    tx: broadcast::Sender<Utf8Bytes>,
+    view: DeviceView,
+) {
+    while let Some(notification) = stream.next().await {
+        handle_notification(&tx, &view, &notification);
     }
 }
 
@@ -296,12 +316,13 @@ pub fn routes() -> Router<AppState> {
 // ============================================================================
 
 /// GET /api/state -- return the current device state as JSON.
+///
+/// The reply does not wait for a BLE operation or for a connect.
 async fn get_state(State(state): State<AppState>) -> impl IntoResponse {
-    let device_guard = state.device.lock().await;
-    match device_guard.as_ref() {
-        Some(device) => Json(DeviceStateResponse::from_device(device)).into_response(),
-        None => Json(DeviceStateResponse::disconnected()).into_response(),
-    }
+    Json(match state.view() {
+        Some(view) => DeviceStateResponse::from_view(&view),
+        None => DeviceStateResponse::disconnected(),
+    })
 }
 
 /// GET /api/devices -- scan for nearby StealthTech devices.
@@ -369,10 +390,29 @@ async fn take_discovered(
 }
 
 /// POST /api/connect -- connect to a device by BLE address.
+///
+/// A connect to the device of the current session replies with that session.
+/// Each other connect ends the current session first, so a connect that
+/// fails leaves no device connected.
 async fn connect_device(
     State(state): State<AppState>,
     Json(payload): Json<ConnectRequest>,
 ) -> impl IntoResponse {
+    // One connect or disconnect sequence at a time.
+    let mut session = state.session().await;
+
+    if let Some(device) = session.device()
+        && device.address().eq_ignore_ascii_case(&payload.address)
+        && device.is_connected().await
+    {
+        return Json(DeviceStateResponse::from_device(device)).into_response();
+    }
+
+    // End the session before the search. The handles of one device share
+    // its link, so a later disconnect of the old handle would also end the
+    // new session.
+    session.end().await;
+
     let discovered = match take_discovered(&state, &payload.address).await {
         Ok(Some(discovered)) => discovered,
         Ok(None) => {
@@ -408,14 +448,13 @@ async fn connect_device(
         }
     };
 
-    // Start notifications, request device state, collect initial burst, then
-    // spawn a background task to keep state in sync and forward to WebSocket.
-    match device.start_notifications().await {
-        Ok(stream) => {
-            use futures::StreamExt;
-
+    // Start notifications, request the device state, and collect the first
+    // answers. The session then keeps the state current and forwards each
+    // notification to the WebSocket clients.
+    let view = DeviceView::of(&device);
+    let forwarder = match device.start_notifications().await {
+        Ok(mut stream) => {
             let tx = state.notifications_tx.clone();
-            let mut stream = stream;
 
             // Request a full state dump and firmware version from the device
             if let Err(e) = device.request_state().await {
@@ -428,57 +467,30 @@ async fn connect_device(
             // Collect the notification burst (individual field updates) until
             // the state is complete, for 500 ms at most.
             let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
-            while !burst_complete(device.state())
+            while !burst_complete(&view.state.snapshot())
                 && let Ok(Some(notification)) =
                     tokio::time::timeout_at(deadline, stream.next()).await
             {
-                let response = Response::decode(notification.uuid, &notification.value);
-                device.state_mut().apply_response(&response);
-                publish_notification(&tx, &notification, &response, || {
-                    Some(DeviceStateResponse::from_device(&device))
-                });
+                handle_notification(&tx, &view, &notification);
             }
 
-            // Spawn ongoing forwarding task that also keeps device state in sync
-            let device_arc = state.device.clone();
-            tokio::spawn(async move {
-                while let Some(notification) = stream.next().await {
-                    let response = Response::decode(notification.uuid, &notification.value);
-                    // Update device state and build the response inside the lock
-                    let device_state = {
-                        let mut guard = device_arc.lock().await;
-                        if let Some(ref mut dev) = *guard {
-                            dev.state_mut().apply_response(&response);
-                            Some(DeviceStateResponse::from_device(dev))
-                        } else {
-                            None
-                        }
-                    };
-                    publish_notification(&tx, &notification, &response, || device_state);
-                }
-            });
+            Some(forward_notifications(stream, tx, view.clone()))
         }
         Err(e) => {
             tracing::warn!(error = %e, "Failed to start notifications");
+            None
         }
-    }
+    };
 
-    let response = DeviceStateResponse::from_device(&device);
-    let mut device_guard = state.device.lock().await;
-    *device_guard = Some(device);
+    let response = DeviceStateResponse::from_view(&view);
+    session.start(device, forwarder).await;
 
     Json(response).into_response()
 }
 
 /// POST /api/disconnect -- disconnect from the current device.
 async fn disconnect_device(State(state): State<AppState>) -> impl IntoResponse {
-    let mut device_guard = state.device.lock().await;
-    if let Some(ref mut device) = *device_guard
-        && let Err(e) = device.disconnect().await
-    {
-        tracing::warn!(error = %e, "Error during disconnect");
-    }
-    *device_guard = None;
+    state.session().await.end().await;
     Json(DeviceStateResponse::disconnected()).into_response()
 }
 
@@ -683,7 +695,7 @@ async fn set_skip(
 // Helper
 // ============================================================================
 
-/// Lock the device mutex, run an async operation, and return the updated state.
+/// Take the device session, run an async operation, and return the updated state.
 ///
 /// Returns 400 if no device is connected, 500 on operation failure, or 200
 /// with the updated device state JSON on success.
@@ -695,19 +707,28 @@ where
         Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + 'a>,
     >,
 {
-    let mut device_guard = state.device.lock().await;
-    match device_guard.as_mut() {
-        Some(device) => match op(device).await {
-            Ok(()) => Json(DeviceStateResponse::from_device(device)).into_response(),
-            Err(e) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": format!("{}", e) })),
-            )
-                .into_response(),
-        },
-        None => (
+    let no_device = || {
+        (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": "No device connected" })),
+        )
+            .into_response()
+    };
+
+    // With no device, reply at once. A connect can hold the session for the
+    // time of a device search.
+    if state.view().is_none() {
+        return no_device();
+    }
+    let mut session = state.session().await;
+    let Some(device) = session.device() else {
+        return no_device();
+    };
+    match op(device).await {
+        Ok(()) => Json(DeviceStateResponse::from_device(device)).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": format!("{}", e) })),
         )
             .into_response(),
     }
@@ -775,7 +796,7 @@ mod tests {
         let state =
             DeviceStateResponse::connected(Some("StealthTech Sound + Charge"), "AA:BB", &state);
 
-        let text = notification_message(CHAR_UPSTREAM, &value, &response, Some(state)).unwrap();
+        let text = notification_message(CHAR_UPSTREAM, &value, &response, state).unwrap();
 
         let message: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(

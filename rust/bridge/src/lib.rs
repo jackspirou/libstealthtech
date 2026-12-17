@@ -325,7 +325,7 @@ impl StealthTechBleDevice {
 
     pub async fn get_state(&self) -> Result<BleDeviceState, StealthTechError> {
         let device = self.inner.lock().await;
-        Ok(BleDeviceState::from(device.state()))
+        Ok(BleDeviceState::from(&device.state()))
     }
 
     pub async fn disconnect(&self) -> Result<(), StealthTechError> {
