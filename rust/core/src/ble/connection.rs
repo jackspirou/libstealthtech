@@ -1,8 +1,16 @@
-//! BLE connection management with robust reconnection logic.
+//! BLE connection management.
 //!
-//! The #1 complaint about StealthTech is BLE disconnection. This module implements
-//! aggressive retry logic, connection health monitoring, and automatic reconnection
-//! to provide a far more reliable experience than the official app.
+//! The #1 complaint about StealthTech is BLE disconnection. After a read or a
+//! write that fails, this module makes reconnection attempts on the same
+//! peripheral with exponential backoff.
+//!
+//! On macOS these attempts cannot succeed. At a disconnection, btleplug 0.13.6
+//! removes the peripheral from its internal map, and a later connect on that
+//! peripheral gets the error "Peripheral no longer available". With the
+//! default 10 attempts, the error of the read or the write comes after about
+//! 2 minutes. On macOS, set `max_reconnect_attempts` to 0, then search again
+//! and make a new connection after a failure. On Linux and Windows, a
+//! reconnection is not verified.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -50,6 +58,11 @@ pub struct ConnectionConfig {
     /// Maximum delay between reconnection attempts.
     pub reconnect_max_delay: Duration,
     /// Timeout for initial connection.
+    ///
+    /// The default is 30 s. A measured center channel took from 1.6 s to
+    /// 28.7 s to connect. In 20 attempts with a 30 s limit, it connected in
+    /// 14 in less than 15 s and in 16 in less than 30 s. No longer limit was
+    /// measured. The limit costs time only when the connection fails.
     pub connect_timeout: Duration,
     /// Timeout for GATT service discovery after connection.
     pub discovery_timeout: Duration,
@@ -79,7 +92,7 @@ impl Default for ConnectionConfig {
             max_reconnect_attempts: 10,
             reconnect_base_delay: Duration::from_millis(500),
             reconnect_max_delay: Duration::from_secs(30),
-            connect_timeout: Duration::from_secs(15),
+            connect_timeout: Duration::from_secs(30),
             discovery_timeout: Duration::from_secs(10),
         }
     }
@@ -90,8 +103,9 @@ const CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Managed BLE connection to a StealthTech center channel.
 ///
-/// Provides reliable read/write operations with automatic reconnection,
-/// exponential backoff, and connection state observability.
+/// Provides read and write operations, reconnection attempts with
+/// exponential backoff after a failure, and connection state observability.
+/// The module documentation gives the limits of a reconnection.
 pub struct Connection {
     peripheral: Peripheral,
     config: ConnectionConfig,

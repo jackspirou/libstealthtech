@@ -1,4 +1,7 @@
+use std::collections::HashMap;
+use std::mem::{Discriminant, discriminant};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use btleplug::api::{CharPropFlags, Characteristic, WriteType};
 use tracing::{info, warn};
@@ -39,6 +42,58 @@ impl SharedDeviceState {
     }
 }
 
+/// The least time between two writes of the same setting.
+///
+/// The center channel applies each write, but it does not confirm each write
+/// when two writes of the same setting come too near together. The state can
+/// then keep the older value, while the unit has the newer value. Writes of
+/// different settings got one confirmation each.
+///
+/// A measurement on one unit sent 4 volume writes in each run, with 3 runs
+/// for each spacing. With a spacing of 0 ms, 20 ms, and 50 ms, the unit
+/// confirmed only 3 of the 4 writes in 3, 2, and 1 of the runs. With 100 ms,
+/// 150 ms, and 250 ms, it confirmed each write in all runs. The gap is above
+/// 100 ms, the smallest spacing that lost no confirmation, because the sample
+/// is small.
+///
+/// The write queue of the Web Bluetooth page has the same gap
+/// (`WRITE_GAP_MS` in `bluetooth.js`).
+const WRITE_GAP: Duration = Duration::from_millis(150);
+
+/// The time of the last write of each setting.
+///
+/// Two commands are for the same setting when they are the same kind of
+/// command, with any values. A request sets nothing, so it has no gap.
+#[derive(Debug, Default)]
+struct WriteTimes(HashMap<Discriminant<Command>, Instant>);
+
+impl WriteTimes {
+    /// The setting of `command`, or `None` for a request.
+    fn setting(command: &Command) -> Option<Discriminant<Command>> {
+        match command {
+            Command::GetState | Command::GetFirmwareVersion => None,
+            _ => Some(discriminant(command)),
+        }
+    }
+
+    /// The time that a write of `command` must wait at `now`, so that it
+    /// comes [`WRITE_GAP`] or more after the last write of the same setting.
+    fn wait(&self, command: &Command, now: Instant) -> Duration {
+        Self::setting(command)
+            .and_then(|setting| self.0.get(&setting))
+            .map_or(Duration::ZERO, |last| {
+                WRITE_GAP.saturating_sub(now.saturating_duration_since(*last))
+            })
+    }
+
+    /// Record that a write of `command` ended at `now`.
+    fn record(&mut self, command: &Command, now: Instant) {
+        if let Some(setting) = Self::setting(command) {
+            self.0.insert(setting, now);
+        }
+    }
+}
+
 /// High-level interface to a StealthTech Sound + Charge system.
 ///
 /// This is the primary API for controlling a StealthTech center channel.
@@ -68,6 +123,7 @@ pub struct StealthTechDevice {
     device_name: Option<String>,
     device_address: String,
     state: SharedDeviceState,
+    write_times: WriteTimes,
 }
 
 impl StealthTechDevice {
@@ -89,6 +145,7 @@ impl StealthTechDevice {
             device_name: device.name,
             device_address: device.address,
             state: SharedDeviceState::default(),
+            write_times: WriteTimes::default(),
         })
     }
 
@@ -335,11 +392,19 @@ impl StealthTechDevice {
     ///
     /// Each `set_` method is this call for one command. Writes are sent
     /// **without response** as confirmed by the protocol.
+    ///
+    /// A write of a setting comes `WRITE_GAP` or more after the last write of
+    /// the same setting, so this call can wait for that time first.
     pub async fn send(&mut self, command: Command) -> anyhow::Result<()> {
         let (uuid, packet) = command.encode_packet()?;
+        let wait = self.write_times.wait(&command, Instant::now());
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
         self.connection
             .write_to(uuid, &packet, WriteType::WithoutResponse)
             .await?;
+        self.write_times.record(&command, Instant::now());
 
         self.state.update(|s| match command {
             Command::SetVolume(level) => s.volume = Some(level),
@@ -363,5 +428,32 @@ impl StealthTechDevice {
             | Command::GetFirmwareVersion => {}
         });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_write_waits_for_the_gap_after_the_last_write_of_the_same_setting_only() {
+        let start = Instant::now();
+        let after = |ms| start + Duration::from_millis(ms);
+        let mut times = WriteTimes::default();
+        assert_eq!(times.wait(&Command::SetVolume(25), start), Duration::ZERO);
+
+        times.record(&Command::SetVolume(25), start);
+        assert_eq!(
+            times.wait(&Command::SetVolume(26), after(40)),
+            Duration::from_millis(110)
+        );
+        assert_eq!(
+            times.wait(&Command::SetVolume(26), after(150)),
+            Duration::ZERO
+        );
+        assert_eq!(times.wait(&Command::SetBass(10), after(40)), Duration::ZERO);
+
+        times.record(&Command::GetState, start);
+        assert_eq!(times.wait(&Command::GetState, after(40)), Duration::ZERO);
     }
 }

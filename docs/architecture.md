@@ -56,7 +56,7 @@ stateDiagram-v2
 | **Disconnected** | No active BLE connection. Initial state and terminal failure state. |
 | **Connecting** | BLE connection attempt in progress. Includes GATT service discovery. |
 | **Connected** | Active BLE connection with discovered GATT profile. Ready for reads/writes. |
-| **Reconnecting** | Automatic reconnection after an unexpected disconnection or failed operation. Uses exponential backoff up to a configurable maximum number of attempts. |
+| **Reconnecting** | Reconnection attempts on the same peripheral after a failed read or write. Uses exponential backoff up to a configurable maximum number of attempts. |
 
 ### Transitions
 
@@ -69,6 +69,8 @@ stateDiagram-v2
 | Connected | Disconnected | `disconnect()` called by application |
 | Reconnecting | Connected | Reconnection succeeds and GATT profile is rediscovered |
 | Reconnecting | Disconnected | Maximum reconnection attempts exceeded |
+
+On macOS, a reconnection attempt cannot succeed, so `Reconnecting` always ends in `Disconnected`. At a disconnection, btleplug 0.13.6 removes the peripheral from its internal map, and a later connect on that peripheral gets the error "Peripheral no longer available". A caller must search again and make a new connection. The local server does this: it sets the maximum number of attempts to 0 and makes a new session for each connect. On Linux and Windows, a reconnection is not verified.
 
 ## GATT Discovery Flow
 
