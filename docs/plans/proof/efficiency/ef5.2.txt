@@ -1,0 +1,99 @@
+EF5.2  Node lists of updateUI and one render per frame
+=====================================================
+
+Date: 2026-12-17. Work commit: 1c278c8. Old code: a883d76.
+Tool: chrome-devtools CLI 1.9.0, page of `stealthtech serve` on a local
+port. The probe answers each API request itself and gives the page a
+WebSocket that connects to nothing. No device was in use. The probe sets
+the ga-disable flag, so the page sends no analytics data.
+
+Design
+------
+
+shared.js finds the button groups (input, sound mode, shape), the media
+buttons, and the saved device rows one time. renderProfiles() owns the list
+of the profile buttons, because it makes them.
+
+A state report has two parts:
+
+- Status: the connection, the power state, and the enabled state of the
+  controls. showStatus() applies these at once for each report, because the
+  control handlers read them.
+- Values: the sliders, the toggles, the selections, the shape, the
+  subwoofer, the media controls, and the firmware. collectValues() adds a
+  report to a view. showValues() writes a view to the DOM.
+
+updateUI(state) shows a report at once. A command reply uses it. It shows
+the queued values first, so the order of the reports stays the same.
+
+queueUpdate(state) is the entry for a notification (bluetooth.js
+onNotification, app.js WebSocket onmessage). The status applies at once.
+The values of all notifications of one frame go into one view, and one
+requestAnimationFrame callback shows it.
+
+The gates apply when the report arrives, as they did before: during a
+profile transition a report does not change the sliders, the input, or the
+sound mode, and a slider in use (drag or command in progress) keeps its
+value. showValues() also does these checks, because a transition or a drag
+can start between the report and the frame.
+
+Probe 1: selector queries and class toggles
+-------------------------------------------
+
+The probe counts the calls of querySelector, querySelectorAll, and
+DOMTokenList.toggle.
+
+| Case                               | Before (a883d76)        | After (1c278c8)                |
+|------------------------------------|-------------------------|--------------------------------|
+| One updateUI, queries              | 5                       | 0                              |
+| One updateUI, class toggles        | 15                      | 15                             |
+| One notification, at the call      | 5 queries, 15 toggles   | 0 queries, 1 toggle            |
+| One notification, value at call    | new value shown         | old value shown                |
+| One notification, after the frame  | new value shown         | new value shown, 15 toggles    |
+| Burst of 15 notifications, queries | 75                      | 0                              |
+| Burst of 15, class toggles         | 225                     | 29 (15 power, 14 in 1 render)  |
+| Burst of 15, shown state           | volume 15, 42%          | volume 15, 42%                 |
+
+The shown state after each of these cases is the same before and after:
+notification then updateUI({volume: 3}); power-off notification (power
+button look, disabled sliders, and enabled power button at the call);
+partial pair of reports; Bluetooth input (media controls shown); disconnect
+(title and disabled sliders at the call). Page errors: 0 before, 0 after.
+
+Probe 2: gates
+--------------
+
+| Case                                                  | Before = After                         |
+|-------------------------------------------------------|----------------------------------------|
+| Default profile after a report, then deselect         | volume 8 sent, volume 8 shown          |
+| Report while the volume slider is in use              | volume 30 kept, bass 3 shown           |
+| Report in use, frame after the release                | volume 30, bass 10 (command reply)     |
+| Report during a profile transition                    | sliders, input, mode kept; mute shown  |
+| Report in a transition, frame after the transition    | sliders, input, mode kept              |
+| Report after the transition                           | volume 12 shown                        |
+| Transition that starts between a report and its frame | profile values shown (22, 7)           |
+
+The two result objects are equal byte for byte, apart from the entry name.
+
+Checks
+------
+
+- `node --check` for shared.js, app.js, and bluetooth.js: no error.
+- `make ci`: exit 0, 102 tests passed.
+- shared.js: 1,935 lines (1,902 before).
+
+Behavior changes
+----------------
+
+- The values of a notification show at the next frame, not at the call.
+  The connection, the power state, and the enabled state of the controls
+  show at the call.
+- A hidden tab gets no frame. It shows the last values when it shows again.
+  The status applies also while the tab is hidden.
+- window.StealthTech has one new entry: queueUpdate.
+
+UNVERIFIED
+----------
+
+- A burst of notifications from a real device. No device was connected.
+- Browsers other than Chrome.
