@@ -1,0 +1,36 @@
+EF10.1 Delivery of pull request 1: deploy and live site check
+Date: 2026-12-17T14:55Z
+
+Pull request 1: merged with a merge commit 4a30ea3 (head 79e70eb).
+CI run 50079962872 on master (push, head 4a30ea3): Format + Clippy + Test success,
+Release Build success, Deploy to GitHub Pages success (20 s, completed 2026-12-17T14:49:51Z).
+
+Probe 1: status of each file of the live site (curl, GET)
+  200: / index.html sw.js style.css shared.js bluetooth.js favicon.svg manifest.json
+       pkg/libstealthtech_wasm.js pkg/libstealthtech_wasm_bg.wasm robots.txt sitemap.xml
+       docs/index.html docs/docs.css docs/protocol-mapping.html
+  404: app.js (expected: the export removes the server-only script)
+  sizes: index.html 24983, shared.js 65890, bluetooth.js 17875, style.css 30282,
+         wasm.js 22082, wasm 41606 (Linux build; the local macOS build has 41738)
+
+Probe 2: response headers of sw.js
+  HTTP/2 200, content-type application/javascript; charset=utf-8, cache-control max-age=600
+  The update check of a service worker script does not use the HTTP cache (the default
+  updateViaCache is 'imports'), and the worker gets each app file with cache 'no-cache'.
+  sw.js starts with: const BUILD = "cd8b52d3056a7b0c"; APP_FILES has the 8 app files.
+
+Probe 3: two loads in Chrome (analytics off by the ga-disable flag, chooser stub, clean
+storage, no worker and no cache before load 1)
+  load 1: registration scope is the site root, worker state activated, one cache
+          stealthtech-cd8b52d3056a7b0c with the 8 app files, data-export mark set, errors []
+  load 2: controller /sw.js activated; navigation transferSize 0 with workerStart > 0;
+          style.css, shared.js, bluetooth.js, both pkg files, manifest.json, favicon.svg:
+          each transferSize 0 with workerStart > 0; errors []
+
+Probe 4: final probe on the live site with the device object of the probe (no radio)
+  mode bluetooth, chooser calls 1, service 6578...0000, writes after connect aa 01 01 00
+  and aa 01 01 01, status 'Connected - StealthTech Probe', volume 18 shown as 50%, bass 12,
+  mute pressed, control writes aa 03 02 01 14 and aa 03 09 01 00, errors [], no toast,
+  worker registration true, wasm 41606 B.
+
+UNVERIFIED: a real device on the live site; browsers other than Chrome.
