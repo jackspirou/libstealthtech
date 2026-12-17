@@ -1102,14 +1102,14 @@
 
   <section id="current-resume-state">
     <h2>Current resume state</h2>
-    <p>Updated: 2026-12-17T06:20Z.</p>
+    <p>Updated: 2026-12-17T07:10Z.</p>
     <table>
       <thead><tr><th>Field</th><th>Current state</th></tr></thead>
       <tbody>
-        <tr><td>Next action</td><td>Do <a href="#task-EF2.1">EF2.1</a>: add the early-exit scan methods to <code>rust/core/src/ble/scanner.rs</code> with a pure match function and its test.</td></tr>
-        <tr><td>In progress</td><td>EF2.1.</td></tr>
-        <tr><td>Worktree</td><td><code>.worktrees/efficiency</code>, branch <code>efficiency-fixes</code>, work HEAD f8e2d3d, clean.</td></tr>
-        <tr><td>Verification</td><td>On b28dda7 with rustc 1.100.1: <code>make ci</code> exit 0, 88 tests passed. On f8e2d3d: <code>actionlint</code> exit 0.</td></tr>
+        <tr><td>Next action</td><td>Do <a href="#task-EF2.2">EF2.2</a>. First add a search for a StealthTech device by address (name rule and address together) to <code>rust/core/src/ble/scanner.rs</code> and use it in the bridge. Then use it in <code>connect_device</code> of <code>rust/cli/src/serve/api.rs</code> when the scan cache has no entry. Release the cache lock before the scanner lock. Remove the scan call from <code>autoReconnect</code> in <code>app.js</code>.</td></tr>
+        <tr><td>In progress</td><td>EF2.2.</td></tr>
+        <tr><td>Worktree</td><td><code>.worktrees/efficiency</code>, branch <code>efficiency-fixes</code>, work HEAD ab6c448, clean.</td></tr>
+        <tr><td>Verification</td><td>On ab6c448 with rustc 1.100.1: <code>make ci</code> exit 0, 89 tests passed (58 protocol, 29 wasm, 2 doc).</td></tr>
         <tr><td>Running processes</td><td>None.</td></tr>
         <tr><td>Required reads</td><td>The task block of the next task. <a href="#invariants">Invariants</a>.</td></tr>
         <tr><td>Unresolved</td><td>None that blocks. The user decides on a push or a pull request after the council.</td></tr>
@@ -1257,9 +1257,9 @@
         <tr id="EF1.5" data-status="done"><td>EF1.5</td><td>Rust update: uniffi 0.29 to 0.33.</td><td><code>done</code></td><td>2026-12-17. 7eed8b7. uniffi 0.33.0 builds with no source change. <code>make ci</code> exit 0, 88 passed. No binding consumer is in the repository, so generated Swift and Kotlin code is UNVERIFIED.</td></tr>
         <tr id="EF1.6" data-status="done"><td>EF1.6</td><td>Rust update: tower-http (update or removal with EF8.3).</td><td><code>done</code></td><td>2026-12-17. b28dda7. Removed with the CORS layer of EF8.3. <code>Cargo.lock</code> has no tower-http entry. <code>make ci</code> exit 0, 88 passed.</td></tr>
         <tr id="EF1.7" data-status="done"><td>EF1.7</td><td>Rust update: GitHub Actions major versions.</td><td><code>done</code></td><td>2026-12-17. 66ffd8f. checkout v7, cache v6, upload-artifact v7, download-artifact v8, upload-pages-artifact v5, deploy-pages v5, each read from its release notes. The breaking notes do not apply: no <code>pull_request_target</code> trigger, downloads by name, no hidden file in the Pages artifact. <code>actionlint</code> exit 0 at f8e2d3d. A run on GitHub is UNVERIFIED until a push.</td></tr>
-        <tr id="EF2.1" data-status="in_progress"><td>EF2.1</td><td>Items 1 and 6: scan returns at the first match, also for <code>--address</code>.</td><td><code>in_progress</code></td><td></td></tr>
-        <tr id="EF2.2" data-status="todo"><td>EF2.2</td><td>Item 2: server reconnect without a full 5 s scan.</td><td><code>todo</code></td><td></td></tr>
-        <tr id="EF2.3" data-status="todo"><td>EF2.3</td><td>Item 7: bridge connect without a fixed 10 s scan.</td><td><code>todo</code></td><td></td></tr>
+        <tr id="EF2.1" data-status="done"><td>EF2.1</td><td>Items 1 and 6: scan returns at the first match, also for <code>--address</code>.</td><td><code>done</code></td><td>2026-12-17. 5b0c9a9. <code>Scanner::find_first</code> and <code>Scanner::find_by_address</code> follow the adapter events and stop the scan at the first match. The time limit stays, and a last read of the device list covers a lost event. The name rule has one owner, <code>is_stealthtech_name</code> in the protocol crate. Red: <code>cargo test -p libstealthtech-protocol stealthtech_name_rule</code> failed on its assertion for <code>"StealthTech Sound + Charge"</code> (0 passed, 1 failed) with a stub. Green: 58 protocol tests passed. <code>make ci</code> exit 0, 89 passed (58 protocol, 29 wasm, 2 doc). Probe on CoreBluetooth with nearby devices and no connection: 7 of 8 searches returned before the 5 s limit (340 ms to 4844 ms), and an absent address returned at the 3 s limit. <code>ef2.1.txt</code>. The time for a real StealthTech device and the connect step after the search are UNVERIFIED (no hardware).</td></tr>
+        <tr id="EF2.2" data-status="in_progress"><td>EF2.2</td><td>Item 2: server reconnect without a full 5 s scan.</td><td><code>in_progress</code></td><td></td></tr>
+        <tr id="EF2.3" data-status="done"><td>EF2.3</td><td>Item 7: bridge connect without a fixed 10 s scan.</td><td><code>done</code></td><td>2026-12-17. ab6c448. <code>StealthTechBleDevice::connect(address)</code> uses the early-exit search, so 10 s is only the limit. The uniffi interface does not change. <code>make ci</code> exit 0, 89 passed. This commit let the bridge connect to a device with any name. EF2.2 restores the StealthTech name rule for the bridge. Hardware and generated bindings are UNVERIFIED.</td></tr>
         <tr id="EF2.4" data-status="todo"><td>EF2.4</td><td>Item 8: connect returns when the state burst is complete, 500 ms is the limit.</td><td><code>todo</code></td><td></td></tr>
         <tr id="EF2.5" data-status="todo"><td>EF2.5</td><td>Item 9: first reconnect attempt has no delay.</td><td><code>todo</code></td><td></td></tr>
         <tr id="EF2.6" data-status="todo"><td>EF2.6</td><td>Item 10: service filter on the scan (needs a hardware test).</td><td><code>todo</code></td><td></td></tr>
@@ -1790,6 +1790,8 @@ reply gives the user each result with the UNVERIFIED items.</code></pre>
         <tr><td>2026-12-17</td><td>EF1.5</td><td>done</td><td>7eed8b7. <code>make ci</code> exit 0, 88 passed.</td></tr>
         <tr><td>2026-12-17</td><td>EF1.6 EF8.3</td><td>done</td><td>b28dda7. Probe in ef8.3.txt.</td></tr>
         <tr><td>2026-12-17</td><td>EF1.7 EF6.3 EF8.1 EF8.2</td><td>done</td><td>66ffd8f, e3224f2, f8e2d3d. <code>actionlint</code> exit 0. Done before their ledger position because EF1.7 changes the same three files.</td></tr>
+        <tr><td>2026-12-17</td><td>EF2.1</td><td>Early-exit scan in core and CLI. Name rule moved to the protocol crate with a test.</td><td>5b0c9a9. <code>make ci</code> exit 0, 89 passed. <code>ef2.1.txt</code>.</td></tr>
+        <tr><td>2026-12-17</td><td>EF2.3</td><td>Bridge connect uses the early-exit search.</td><td>ab6c448. <code>make ci</code> exit 0, 89 passed.</td></tr>
       </tbody>
     </table>
   </section>
