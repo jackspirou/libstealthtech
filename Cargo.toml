@@ -32,7 +32,7 @@ libstealthtech-core = { path = "rust/core" }
 btleplug = "0.13"
 
 # Async runtime
-tokio = { version = "1", features = ["full"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 futures = "0.3"
 
 # Serialization
@@ -80,6 +80,7 @@ opt-level = 0
 [profile.release]
 opt-level = 3
 lto = true
+codegen-units = 1
 strip = "debuginfo"
 
 # The WASM module is a download, so its build optimizes for size.
