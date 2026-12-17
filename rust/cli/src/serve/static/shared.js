@@ -923,32 +923,31 @@
   var tipClose = $("#tip-tooltip-close");
   var kofiLink = $("#kofi-link");
 
-  function getTipCount() {
-    return parseInt(localStorage.getItem(TIP_ACTIONS_KEY) || "0", 10);
+  var tipActions, tipDismissed, tipClicked;
+
+  // Memory copies of the stored tip counters, so a command reads no storage
+  function loadTipCounters() {
+    tipActions = parseInt(localStorage.getItem(TIP_ACTIONS_KEY) || "0", 10);
+    tipDismissed = parseInt(localStorage.getItem(TIP_DISMISSED_KEY) || "0", 10);
+    tipClicked = !!localStorage.getItem(TIP_CLICKED_KEY);
   }
+  loadTipCounters();
 
   function trackSuccess() {
-    if (localStorage.getItem(TIP_CLICKED_KEY)) return;
-    var count = getTipCount() + 1;
-    localStorage.setItem(TIP_ACTIONS_KEY, count);
-
-    var dismissed = parseInt(localStorage.getItem(TIP_DISMISSED_KEY) || "0", 10);
-    if (dismissed === 0 && count >= FIRST_SHOW) {
-      showTip();
-    } else if (dismissed > 0 && count >= dismissed + RESHOW_GAP) {
-      showTip();
-    }
+    if (tipClicked) return;
+    tipActions += 1;
+    localStorage.setItem(TIP_ACTIONS_KEY, tipActions);
+    if (tipDismissed === 0 ? tipActions >= FIRST_SHOW : tipActions >= tipDismissed + RESHOW_GAP) showTip();
   }
 
   function tipDismissCount() {
-    var dismissed = parseInt(localStorage.getItem(TIP_DISMISSED_KEY) || "0", 10);
-    if (dismissed === 0) return 0;
-    return Math.floor((getTipCount() - FIRST_SHOW) / RESHOW_GAP) + 1;
+    if (tipDismissed === 0) return 0;
+    return Math.floor((tipActions - FIRST_SHOW) / RESHOW_GAP) + 1;
   }
 
   function showTip() {
     if (tipTooltip) tipTooltip.classList.add("visible");
-    trackEvent("tip_shown", { action_count: getTipCount(), times_dismissed: tipDismissCount() });
+    trackEvent("tip_shown", { action_count: tipActions, times_dismissed: tipDismissCount() });
   }
 
   function hideTip() {
@@ -958,17 +957,19 @@
   if (tipClose) {
     tipClose.addEventListener("click", function (e) {
       e.preventDefault();
-      trackEvent("tip_dismissed", { action_count: getTipCount(), times_dismissed: tipDismissCount() + 1 });
-      localStorage.setItem(TIP_DISMISSED_KEY, getTipCount());
+      trackEvent("tip_dismissed", { action_count: tipActions, times_dismissed: tipDismissCount() + 1 });
+      tipDismissed = tipActions;
+      localStorage.setItem(TIP_DISMISSED_KEY, tipDismissed);
       hideTip();
     });
   }
 
   if (kofiLink) {
     kofiLink.addEventListener("click", function () {
+      tipClicked = true;
       localStorage.setItem(TIP_CLICKED_KEY, "1");
       hideTip();
-      trackEvent("kofi_click", { action_count: getTipCount(), times_dismissed: tipDismissCount() });
+      trackEvent("kofi_click", { action_count: tipActions, times_dismissed: tipDismissCount() });
     });
   }
 
@@ -1019,16 +1020,22 @@
     }
   }
 
+  // Memory copy of the stored profiles text. Each caller gets its own list.
+  var profilesText = localStorage.getItem(PROFILES_KEY);
+
   function loadProfiles() {
     try {
-      return JSON.parse(localStorage.getItem(PROFILES_KEY)) || [];
+      return JSON.parse(profilesText) || [];
     } catch (e) {
       return [];
     }
   }
 
   function saveProfilesToStorage(profiles) {
-    localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles));
+    var text = JSON.stringify(profiles);
+    if (text === profilesText) return;
+    profilesText = text;
+    localStorage.setItem(PROFILES_KEY, text);
   }
 
   var _popoverOutsideClick = null;
@@ -1447,17 +1454,23 @@
 
   var COLLAPSED_KEY = "stealthtech-card-collapsed";
 
+  var collapsedState;
+
   function loadCollapsed() {
     try {
-      return JSON.parse(localStorage.getItem(COLLAPSED_KEY)) || {};
+      collapsedState = JSON.parse(localStorage.getItem(COLLAPSED_KEY)) || {};
     } catch (e) {
-      return {};
+      collapsedState = {};
     }
   }
+  loadCollapsed();
 
-  function saveCollapsed(obj) {
-    localStorage.setItem(COLLAPSED_KEY, JSON.stringify(obj));
-  }
+  // Another tab changed the storage: read the memory copies again
+  window.addEventListener("storage", function () {
+    loadTipCounters();
+    profilesText = localStorage.getItem(PROFILES_KEY);
+    loadCollapsed();
+  });
 
   function setCardCollapsed(card, collapsed, animate) {
     var body = card.querySelector(".card-body");
@@ -1492,15 +1505,14 @@
     }
 
     var id = card.dataset.cardId;
-    if (id) {
-      var state = loadCollapsed();
-      state[id] = collapsed;
-      saveCollapsed(state);
+    if (id && collapsedState[id] !== collapsed) {
+      collapsedState[id] = collapsed;
+      localStorage.setItem(COLLAPSED_KEY, JSON.stringify(collapsedState));
     }
   }
 
   function initCollapse() {
-    var state = loadCollapsed();
+    var state = Object.assign({}, collapsedState);
 
     // Default log card to collapsed if user hasn't explicitly toggled it
     if (!state.hasOwnProperty("log")) {
@@ -1770,6 +1782,7 @@
   function resetLayout() {
     localStorage.removeItem(COLLAPSED_KEY);
     localStorage.removeItem(ORDER_KEY);
+    collapsedState = {};
     applyOrder(DEFAULT_ORDER);
     $$("[data-card-id]").forEach(function (card) {
       var collapse = card.dataset.cardId === "log";
@@ -1932,6 +1945,7 @@
       localStorage.removeItem(TIP_ACTIONS_KEY);
       localStorage.removeItem(TIP_DISMISSED_KEY);
       localStorage.removeItem(TIP_CLICKED_KEY);
+      loadTipCounters();
       hideTip();
     },
     forgetDevices: function () {
@@ -1948,6 +1962,7 @@
     },
     clearProfiles: function () {
       localStorage.removeItem(PROFILES_KEY);
+      profilesText = null;
       saveActiveProfileName(null);
       renderProfiles();
       updateSaveRowVisibility();
