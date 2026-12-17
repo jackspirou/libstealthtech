@@ -12,7 +12,6 @@ mod ws;
 use std::path::Path;
 
 use axum::Router;
-use tower_http::cors::CorsLayer;
 
 /// Start the web server on the given port.
 ///
@@ -24,7 +23,6 @@ pub async fn run(port: u16) -> anyhow::Result<()> {
         .nest("/api", api::routes())
         .route("/ws", axum::routing::get(ws::handler))
         .fallback(embed::static_handler)
-        .layer(CorsLayer::permissive())
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", port)).await?;

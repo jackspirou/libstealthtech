@@ -24,7 +24,6 @@ uuid.workspace = true
 chrono.workspace = true
 serde_json.workspace = true
 axum.workspace = true
-tower-http.workspace = true
 rust-embed.workspace = true
 mime_guess.workspace = true
 pulldown-cmark.workspace = true
