@@ -26,6 +26,7 @@
 //! (MIT, Alex Rosenberg) and MCU firmware string analysis.
 
 use std::fmt;
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -44,25 +45,70 @@ pub enum ProtocolError {
 
     #[error("Value out of range: {value} not in [{min}, {max}]")]
     OutOfRange { value: i32, min: i32, max: i32 },
+
+    #[error("Unknown name: {0}")]
+    UnknownName(String),
 }
 
 // ============================================================================
-// Packet format helpers
+// Packets
 // ============================================================================
 
+/// The bytes of one encoded command.
+///
+/// A command has 4 or 5 bytes, so a packet needs no heap buffer. A packet
+/// is used as a byte slice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Packet {
+    bytes: [u8; 5],
+    len: u8,
+}
+
+impl Packet {
+    const fn four_bytes(bytes: [u8; 4]) -> Self {
+        let [a, b, c, d] = bytes;
+        Self {
+            bytes: [a, b, c, d, 0],
+            len: 4,
+        }
+    }
+}
+
+impl std::ops::Deref for Packet {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.bytes[..usize::from(self.len)]
+    }
+}
+
 /// Format A: `AA <cmd_id> <sub_cmd_id> 01 <value>` (5 bytes).
-fn format_a(cmd_id: u8, sub_cmd_id: u8, value: u8) -> Vec<u8> {
-    vec![0xAA, cmd_id, sub_cmd_id, 0x01, value]
+fn format_a(cmd_id: u8, sub_cmd_id: u8, value: u8) -> Packet {
+    Packet {
+        bytes: [0xAA, cmd_id, sub_cmd_id, 0x01, value],
+        len: 5,
+    }
 }
 
 /// Format B: `AA <cmd_id> <value> 00` (4 bytes).
-fn format_b(cmd_id: u8, value: u8) -> Vec<u8> {
-    vec![0xAA, cmd_id, value, 0x00]
+fn format_b(cmd_id: u8, value: u8) -> Packet {
+    Packet::four_bytes([0xAA, cmd_id, value, 0x00])
 }
 
 // ============================================================================
 // Enums
 // ============================================================================
+
+/// Find the value that has `name` as one of its names.
+///
+/// The compare ignores the ASCII case and makes no copy of `name`.
+fn from_name<T: Copy>(name: &str, values: &[(T, &[&str])]) -> Result<T, ProtocolError> {
+    values
+        .iter()
+        .find(|(_, names)| names.iter().any(|n| n.eq_ignore_ascii_case(name)))
+        .map(|(value, _)| *value)
+        .ok_or_else(|| ProtocolError::UnknownName(name.to_string()))
+}
 
 /// Audio input source selection.
 ///
@@ -93,6 +139,23 @@ impl Input {
             3 => Ok(Input::Optical),
             other => Err(ProtocolError::UnknownByte(other)),
         }
+    }
+}
+
+impl FromStr for Input {
+    type Err = ProtocolError;
+
+    /// Parse a name of an input. The compare ignores the ASCII case.
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        from_name(
+            name,
+            &[
+                (Input::HdmiArc, &["hdmi", "hdmi_arc", "hdmiarc", "hdmi arc"]),
+                (Input::Bluetooth, &["bluetooth", "bt"]),
+                (Input::Aux, &["aux", "auxiliary"]),
+                (Input::Optical, &["optical", "toslink"]),
+            ],
+        )
     }
 }
 
@@ -153,6 +216,24 @@ impl SoundMode {
     }
 }
 
+impl FromStr for SoundMode {
+    type Err = ProtocolError;
+
+    /// Parse a name of a sound mode. The compare ignores the ASCII case.
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        from_name(
+            name,
+            &[
+                (SoundMode::Movies, &["movies", "movie"]),
+                (SoundMode::Music, &["music"]),
+                (SoundMode::Tv, &["tv", "television"]),
+                (SoundMode::News, &["news", "dialog"]),
+                (SoundMode::Manual, &["manual"]),
+            ],
+        )
+    }
+}
+
 impl fmt::Display for SoundMode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -193,6 +274,23 @@ impl ConfigShape {
             3 => Ok(ConfigShape::Pit),
             other => Err(ProtocolError::UnknownByte(other)),
         }
+    }
+}
+
+impl FromStr for ConfigShape {
+    type Err = ProtocolError;
+
+    /// Parse a name of a shape. The compare ignores the ASCII case.
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        from_name(
+            name,
+            &[
+                (ConfigShape::Straight, &["straight"]),
+                (ConfigShape::LShape, &["lshape", "l-shape"]),
+                (ConfigShape::UShape, &["ushape", "u-shape"]),
+                (ConfigShape::Pit, &["pit"]),
+            ],
+        )
     }
 }
 
@@ -311,6 +409,15 @@ impl Command {
     ///
     /// Returns the target characteristic UUID and the byte payload.
     pub fn encode(&self) -> Result<(Uuid, Vec<u8>), ProtocolError> {
+        let (uuid, packet) = self.encode_packet()?;
+        Ok((uuid, packet.to_vec()))
+    }
+
+    /// Encode command to a packet, with no heap buffer.
+    ///
+    /// Returns the target characteristic UUID and the same bytes as
+    /// [`Command::encode`].
+    pub fn encode_packet(&self) -> Result<(Uuid, Packet), ProtocolError> {
         self.validate()?;
 
         let (uuid, data) = match self {
@@ -349,7 +456,10 @@ impl Command {
             Command::GetState => (CHAR_DEVICE_INFO, format_b(0x01, 0x01)),
             // Version request differs from Format B: last byte is 0x01 not 0x00.
             // This distinguishes it from GetState (which uses format_b, trailing 0x00).
-            Command::GetFirmwareVersion => (CHAR_DEVICE_INFO, vec![0xAA, 0x01, 0x01, 0x01]),
+            Command::GetFirmwareVersion => (
+                CHAR_DEVICE_INFO,
+                Packet::four_bytes([0xAA, 0x01, 0x01, 0x01]),
+            ),
         };
 
         Ok((uuid, data))
@@ -1014,6 +1124,56 @@ mod tests {
             let deserialized: Response = serde_json::from_str(&json).unwrap();
             assert_eq!(response, deserialized, "round-trip failed for: {json}");
         }
+    }
+
+    // --- Name tests ---
+
+    #[test]
+    fn an_input_a_sound_mode_and_a_shape_parse_from_each_of_their_names() {
+        for (name, input) in [
+            ("hdmi", Input::HdmiArc),
+            ("hdmi_arc", Input::HdmiArc),
+            ("hdmi arc", Input::HdmiArc),
+            ("HdmiArc", Input::HdmiArc),
+            ("bluetooth", Input::Bluetooth),
+            ("BT", Input::Bluetooth),
+            ("aux", Input::Aux),
+            ("Auxiliary", Input::Aux),
+            ("optical", Input::Optical),
+            ("TOSLINK", Input::Optical),
+        ] {
+            assert_eq!(name.parse::<Input>().ok(), Some(input), "input {name}");
+        }
+        for (name, mode) in [
+            ("movies", SoundMode::Movies),
+            ("Movie", SoundMode::Movies),
+            ("music", SoundMode::Music),
+            ("TV", SoundMode::Tv),
+            ("television", SoundMode::Tv),
+            ("news", SoundMode::News),
+            ("dialog", SoundMode::News),
+            ("Manual", SoundMode::Manual),
+        ] {
+            assert_eq!(name.parse::<SoundMode>().ok(), Some(mode), "mode {name}");
+        }
+        for (name, shape) in [
+            ("straight", ConfigShape::Straight),
+            ("LShape", ConfigShape::LShape),
+            ("l-shape", ConfigShape::LShape),
+            ("ushape", ConfigShape::UShape),
+            ("U-Shape", ConfigShape::UShape),
+            ("pit", ConfigShape::Pit),
+        ] {
+            assert_eq!(
+                name.parse::<ConfigShape>().ok(),
+                Some(shape),
+                "shape {name}"
+            );
+        }
+
+        assert_eq!("hdmi2".parse::<Input>().ok(), None);
+        assert_eq!("".parse::<SoundMode>().ok(), None);
+        assert_eq!("l shape".parse::<ConfigShape>().ok(), None);
     }
 
     // --- UUID tests ---

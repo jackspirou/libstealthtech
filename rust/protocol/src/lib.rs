@@ -15,5 +15,5 @@ pub mod characteristics;
 pub mod commands;
 pub mod state;
 
-pub use commands::{Command, ConfigShape, Input, ProtocolError, Response, SoundMode};
+pub use commands::{Command, ConfigShape, Input, Packet, ProtocolError, Response, SoundMode};
 pub use state::DeviceState;
