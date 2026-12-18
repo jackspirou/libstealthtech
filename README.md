@@ -103,8 +103,9 @@ tar -xzf stealthtech-aarch64-apple-darwin.tar.gz
 ./stealthtech scan
 ```
 
-The release `v0.1.0` has no attestation. The binaries have no Apple signature and no
-Microsoft signature.
+The release `v0.1.0` has a release attestation but no build provenance, so the
+`gh attestation verify` command fails for it. Use `v0.1.1` or a later release. The binaries
+have no Apple signature and no Microsoft signature.
 
 ### Web remote
 
