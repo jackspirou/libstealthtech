@@ -83,6 +83,29 @@ cargo build --release
 ./target/release/stealthtech power off       # Enter standby
 ```
 
+### Prebuilt binaries
+
+Each [release](https://github.com/jackspirou/libstealthtech/releases) has an archive for
+Linux x86-64, macOS x86-64, macOS arm64, and Windows x86-64. Each archive has a build
+provenance attestation. The attestation shows that the release workflow of this
+repository made the archive from the tagged commit.
+
+Use the [GitHub CLI](https://cli.github.com) to download an archive of the latest release
+and to verify it:
+
+```bash
+gh release download --repo jackspirou/libstealthtech \
+  --pattern stealthtech-aarch64-apple-darwin.tar.gz
+gh attestation verify stealthtech-aarch64-apple-darwin.tar.gz \
+  --repo jackspirou/libstealthtech \
+  --signer-workflow jackspirou/libstealthtech/.github/workflows/release.yml
+tar -xzf stealthtech-aarch64-apple-darwin.tar.gz
+./stealthtech scan
+```
+
+The release `v0.1.0` has no attestation. The binaries have no Apple signature and no
+Microsoft signature.
+
 ### Web remote
 
 ```bash

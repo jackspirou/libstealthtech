@@ -122,6 +122,25 @@ For Rust code contributions:
 - **`rust/core/src/device/`** -- High-level API combining BLE and protocol layers
 - **`rust/cli/src/`** -- User-facing CLI tool (`stealthtech` binary with `sniff` subcommand)
 
+## Releasing
+
+A version tag on `master` starts the release workflow. The workflow checks the tag, runs
+the CI checks, and builds the archives. Then it attests the archives, publishes the
+release, and deploys [stealthtech.app](https://stealthtech.app) from the released Linux
+binary.
+
+1. Set the new version in `[workspace.package]` of `Cargo.toml`.
+2. Run `cargo update --workspace` to update `Cargo.lock`.
+3. Merge the two files into `master` with a pull request.
+4. Make a signed tag on the merge commit: `git tag -s v1.2.3 -m v1.2.3`
+5. Push the tag: `git push origin v1.2.3`
+
+The website changes only when the workflow publishes a release. A published release and
+its tag cannot change. If the tagged commit causes a failed run, correct the cause and
+release the next version.
+
+To deploy the site of a release again, run `gh workflow run pages.yml --ref v1.2.3`.
+
 ## What NOT to submit
 
 - Decompiled app source code (IP concerns)

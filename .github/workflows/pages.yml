@@ -1,75 +1,98 @@
-name: Deploy to GitHub Pages (Manual)
+name: Deploy site
+
+# This workflow is the one owner of the site deploy. The site comes from the
+# Linux binary of a published release, not from a new build.
+#
+# The release workflow calls this workflow after it publishes a release. To
+# deploy the site of a release again, start this workflow on the tag:
+#
+#   gh workflow run pages.yml --ref v1.2.3
+#
+# Do not run the export job again in the same workflow run. A second run of
+# that job uploads a second Pages artifact, and two artifacts of the same name
+# can stop the deploy action. Start a new run.
 
 on:
+  workflow_call:
   workflow_dispatch:
 
+# Each job states its own permissions.
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: true
 
 env:
-  CARGO_INCREMENTAL: 0
-  # The same flags as the CI workflow. With different flags, cargo compiles
-  # each crate of the restored cache again.
-  RUSTFLAGS: "-D warnings"
+  ARCHIVE: stealthtech-x86_64-unknown-linux-gnu.tar.gz
 
 jobs:
-  deploy:
-    name: Deploy
+  export:
+    name: Export site
     runs-on: ubuntu-latest
+    permissions:
+      contents: read # download the release asset
+      attestations: read # verify the attestation of the asset
+    steps:
+      - name: Check that the run is for a tag
+        if: github.ref_type != 'tag'
+        run: |
+          echo "::error::Start this workflow on a release tag: gh workflow run pages.yml --ref <tag>"
+          exit 1
+
+      - name: Download the released Linux archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "$ARCHIVE"
+
+      # The archive must come from the release workflow of this repository,
+      # in a run for this tag.
+      - name: Verify the attestation of the archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh attestation verify "$ARCHIVE" \
+            --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref "$GITHUB_REF"
+
+      - name: Export site
+        run: |
+          tar -xzf "$ARCHIVE"
+          ./stealthtech export --output _site
+          echo 'stealthtech.app' > _site/CNAME
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+
+  deploy:
+    name: Deploy to GitHub Pages
+    runs-on: ubuntu-latest
+    needs: export
+    permissions:
+      pages: write # deploy to Pages
+      id-token: write # prove the source of the deployment
+    # A newer deploy does not cancel a deploy in progress. It waits.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v7
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-
-      # The key and the compiler flags match the release job of the CI
-      # workflow, so this run starts from the cache that the last CI run on
-      # master saved.
-      - name: Cache cargo registry, build, and wasm-pack tools
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.cache/.wasm-pack
-            target
-          key: ${{ runner.os }}-release-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-release-
-
-      - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libbluetooth-dev libdbus-1-dev pkg-config
-
-      - name: Build WASM and embed
-        uses: ./.github/actions/build-wasm
-
-      - name: Build and export site
-        run: |
-          cargo build --release -p stealthtech-tools
-          ./target/release/stealthtech export --output _site
-          echo 'stealthtech.app' > _site/CNAME
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v5
-
-      # The artifact list of the run can be incomplete for a short time after
-      # the upload, so a failed attempt gets one more attempt after 30 s. The
-      # deploy job of the CI workflow has the same steps, and its comment
-      # gives the cause.
+      # The deploy action reads the artifact list of the run one time. For a
+      # short time after the upload, that list can be without the new
+      # artifact. The action then stops with the error 'No artifacts named
+      # "github-pages" were found' (actions/deploy-pages#451). In this
+      # repository, the list was incomplete 0.6 s after the upload. Other
+      # repositories report about 6 s.
+      #
+      # The upload is in a different job, which gives the list more time.
+      # A failed attempt also gets one more attempt after 30 s. If the second
+      # attempt fails, the job fails.
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         continue-on-error: true
 
       - name: Wait for the artifact list
@@ -79,4 +102,4 @@ jobs:
       - name: Deploy to GitHub Pages (second attempt)
         id: deployment_retry
         if: steps.deployment.outcome == 'failure'
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

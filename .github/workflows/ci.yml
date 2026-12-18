@@ -5,10 +5,18 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+  # The release workflow runs these checks on the tagged commit.
+  workflow_call:
 
+# The group name has no workflow name in it. In a called run, the workflow
+# name is the name of the caller, and group names are not case-sensitive.
+# Thus the group would be the same as the group of the release workflow.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -17,19 +25,24 @@ env:
   RUSTFLAGS: "-D warnings"
 
 jobs:
+  # Each cargo command uses --locked, so an out-of-date Cargo.lock fails here
+  # and not in a release run.
   check:
     name: Format + Clippy + Test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           components: rustfmt, clippy
 
       - name: Cache cargo registry and build
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -46,28 +59,31 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Run tests
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
       - name: Build (debug)
-        run: cargo build --workspace
+        run: cargo build --workspace --locked
 
-  # This job does not wait for the check job. The deploy job waits for both.
+  # This job does not wait for the check job.
   build-release:
     name: Release Build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           targets: wasm32-unknown-unknown
 
       - name: Cache cargo registry, build, and wasm-pack tools
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -85,64 +101,4 @@ jobs:
         uses: ./.github/actions/build-wasm
 
       - name: Build release binaries
-        run: cargo build --release -p stealthtech-tools
-
-      - name: Upload binaries
-        uses: actions/upload-artifact@v7
-        with:
-          name: stealthtech-binaries-linux
-          path: target/release/stealthtech
-
-  deploy:
-    name: Deploy to GitHub Pages
-    runs-on: ubuntu-latest
-    needs: [check, build-release]
-    if: github.ref == 'refs/heads/master' && github.event_name == 'push'
-    permissions:
-      pages: write
-      id-token: write
-    concurrency:
-      group: pages
-      cancel-in-progress: true
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
-    steps:
-      - name: Download release binary
-        uses: actions/download-artifact@v8
-        with:
-          name: stealthtech-binaries-linux
-
-      - name: Export site
-        run: |
-          chmod +x stealthtech
-          ./stealthtech export --output _site
-          echo 'stealthtech.app' > _site/CNAME
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v5
-
-      # The deploy action reads the artifact list of the run one time. For a
-      # short time after the upload, that list can be without the new
-      # artifact. The action then stops with the error 'No artifacts named
-      # "github-pages" were found' (actions/deploy-pages#451). In this
-      # repository, the list was incomplete 0.6 s after the upload. Other
-      # repositories report about 6 s.
-      #
-      # Thus a failed attempt gets one more attempt after 30 s. The second
-      # attempt does not upload again, because two artifacts of the same
-      # name can also stop the action. If the second attempt fails, the job
-      # fails.
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v5
-        continue-on-error: true
-
-      - name: Wait for the artifact list
-        if: steps.deployment.outcome == 'failure'
-        run: sleep 30
-
-      - name: Deploy to GitHub Pages (second attempt)
-        id: deployment_retry
-        if: steps.deployment.outcome == 'failure'
-        uses: actions/deploy-pages@v5
+        run: cargo build --release --locked -p stealthtech-tools
