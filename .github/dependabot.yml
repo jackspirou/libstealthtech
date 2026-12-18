@@ -1,0 +1,15 @@
+version: 2
+
+# Each action in the workflows has a commit pin. Dependabot keeps the pins
+# current with one grouped pull request each week at most. An action version
+# must be 7 days old before Dependabot proposes it.
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

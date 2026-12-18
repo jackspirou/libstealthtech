@@ -29,8 +29,8 @@ Lovesac StealthTech app.
 
 ## Reporting Security Issues
 
-If you discover a security concern related to this project or the StealthTech BLE
-protocol, please report it via
-[GitHub Issues](https://github.com/jackspirou/libstealthtech/issues).
+To report a vulnerability in this project or in the StealthTech BLE protocol, send a
+[private vulnerability report](https://github.com/jackspirou/libstealthtech/security/advisories/new).
+Only the maintainers can read the report. Do not open a public issue for a vulnerability.
 
 For issues related to the StealthTech hardware or official app, contact Lovesac directly.
