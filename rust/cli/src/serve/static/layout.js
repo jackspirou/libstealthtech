@@ -22,18 +22,24 @@
   // with `collapsedState`, so the next call writes also an equal value.
   var collapseStored = true;
 
+  // The stored state is an object. A stored value of another shape gives
+  // the default state.
   function loadCollapsed() {
+    var state = null;
     try {
-      collapsedState = JSON.parse(storage.get(COLLAPSED_KEY)) || {};
+      state = JSON.parse(storage.get(COLLAPSED_KEY));
     } catch (e) {
-      collapsedState = {};
+      // The default state
     }
+    collapsedState = state && typeof state === "object" && !Array.isArray(state) ? state : {};
     collapseStored = true;
   }
   loadCollapsed();
 
-  // Another tab changed the storage: read the memory copy again
-  window.addEventListener("storage", function () {
+  // Another tab changed the collapsed cards, or cleared the storage (no
+  // key): read the memory copy again
+  window.addEventListener("storage", function (event) {
+    if (event.key !== null && event.key !== COLLAPSED_KEY) return;
     loadCollapsed();
   });
 
@@ -89,9 +95,10 @@
       if (!state.hasOwnProperty(id)) state[id] = true;
     });
 
-    // Default profiles card based on whether any profiles exist
+    // Default profiles card based on whether any profiles exist. With no
+    // profiles script, the card starts collapsed.
     if (!state.hasOwnProperty("profiles")) {
-      state["profiles"] = ST.profileCount() === 0;
+      state["profiles"] = typeof ST.profileCount !== "function" || ST.profileCount() === 0;
     }
 
     $$("[data-card-id]").forEach(function (card) {
@@ -114,10 +121,12 @@
       trackEvent("card_toggle", { card: card.dataset.cardId, collapsed: willCollapse });
     });
 
+    // Only a key on the header itself. A button in the header gets its own
+    // Enter and Space.
     $("main").addEventListener("keydown", function (e) {
       if (e.key !== "Enter" && e.key !== " ") return;
-      var header = e.target.closest(".card-header");
-      if (!header || e.target.closest(".drag-handle")) return;
+      var header = e.target;
+      if (!header.classList || !header.classList.contains("card-header")) return;
       e.preventDefault();
       var card = header.closest("[data-card-id]");
       if (!card) return;
@@ -130,12 +139,19 @@
   var ORDER_KEY = "stealthtech-card-order";
   var DEFAULT_ORDER = ["connection", "system", "profiles", "input", "music", "mode", "volume", "eq", "shape", "log"];
 
+  // The stored order is a list of card ids. A stored value of another shape
+  // gives the default order.
   function loadOrder() {
+    var order = null;
     try {
-      return JSON.parse(storage.get(ORDER_KEY));
+      order = JSON.parse(storage.get(ORDER_KEY));
     } catch (e) {
-      return null;
+      // The default order
     }
+    var valid = Array.isArray(order) && order.every(function (id) {
+      return typeof id === "string";
+    });
+    return valid ? order : DEFAULT_ORDER;
   }
 
   function saveOrder(order) {
@@ -330,11 +346,13 @@
   // ---------- Card Layout Init ----------
 
   function initCardLayout() {
-    var savedOrder = loadOrder();
-    if (savedOrder) applyOrder(savedOrder);
+    applyOrder(loadOrder());
     initCollapse();
     initDragAndDrop();
   }
+
+  // Before the init, so that the reset works also when the init fails
+  ST.resetLayout = resetLayout;
 
   initCardLayout();
 
@@ -350,8 +368,6 @@
       setCardCollapsed(card, collapse, false);
     });
   }
-
-  ST.resetLayout = resetLayout;
 
   var resetBtn = $("#reset-layout-btn");
   if (resetBtn) {

@@ -15,15 +15,21 @@
   --bg-card: #ffffff;
   --bg-input: #f0f0f2;
   --text-primary: #1d1d1f;
-  --text-secondary: #6e6e73;
-  --text-muted: #aeaeb2;
+  --text-secondary: #636366;
+  --text-muted: #68686d;
   --border: #d2d2d7;
+  /* --accent and --danger are for text and parts on the card. The -fill
+     values are the backgrounds of white text (4.5:1). */
   --accent: #0071e3;
-  --accent-hover: #0077ed;
+  --accent-fill: #0071e3;
+  --accent-hover: #0068d1;
   --accent-active: #0062cc;
-  --danger: #ff3b30;
-  --danger-hover: #e0352b;
+  --danger: #d70015;
+  --danger-fill: #d70015;
+  --danger-hover: #b8000f;
   --success: #34c759;
+  --success-text: #1b6e30;
+  --danger-text: #b8000f;
   --warning: #ff9f0a;
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.06);
   --shadow-hover: 0 4px 12px rgba(0, 0, 0, 0.1);
@@ -31,9 +37,8 @@
   --radius-sm: 8px;
   --transition: 0.2s ease;
   --slider-track: #d2d2d7;
-  --slider-fill: var(--accent);
   --slider-thumb: #ffffff;
-  --slider-thumb-border: #c7c7cc;
+  --slider-thumb-border: #8e8e93;
   --log-bg: #f8f8fa;
   --log-entry: #e8e8ed;
 }
@@ -44,17 +49,22 @@
   --bg-card: #2c2c2e;
   --bg-input: #3a3a3c;
   --text-primary: #f5f5f7;
-  --text-secondary: #98989d;
-  --text-muted: #636366;
+  --text-secondary: #aeaeb2;
+  --text-muted: #a8a8ad;
   --border: #48484a;
-  --accent: #0a84ff;
-  --accent-hover: #409cff;
-  --accent-active: #0071e3;
+  --accent: #409cff;
+  --accent-fill: #0a74e4;
+  --accent-hover: #0a68d0;
+  --accent-active: #0062cc;
+  --danger: #ff6961;
+  --danger-fill: #de2f2a;
+  --danger-hover: #c4291f;
+  --success-text: #4cd964;
+  --danger-text: #ff918b;
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 1px 2px rgba(0, 0, 0, 0.2);
   --shadow-hover: 0 4px 12px rgba(0, 0, 0, 0.4);
   --slider-track: #48484a;
   --slider-thumb: #e5e5ea;
-  --slider-thumb-border: #636366;
   --log-bg: #1c1c1e;
   --log-entry: #3a3a3c;
 }
@@ -66,17 +76,22 @@
     --bg-card: #2c2c2e;
     --bg-input: #3a3a3c;
     --text-primary: #f5f5f7;
-    --text-secondary: #98989d;
-    --text-muted: #636366;
+    --text-secondary: #aeaeb2;
+    --text-muted: #a8a8ad;
     --border: #48484a;
-    --accent: #0a84ff;
-    --accent-hover: #409cff;
-    --accent-active: #0071e3;
+    --accent: #409cff;
+    --accent-fill: #0a74e4;
+    --accent-hover: #0a68d0;
+    --accent-active: #0062cc;
+    --danger: #ff6961;
+    --danger-fill: #de2f2a;
+    --danger-hover: #c4291f;
+    --success-text: #4cd964;
+    --danger-text: #ff918b;
     --shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 1px 2px rgba(0, 0, 0, 0.2);
     --shadow-hover: 0 4px 12px rgba(0, 0, 0, 0.4);
     --slider-track: #48484a;
     --slider-thumb: #e5e5ea;
-    --slider-thumb-border: #636366;
     --log-bg: #1c1c1e;
     --log-entry: #3a3a3c;
   }
@@ -100,6 +115,12 @@ body {
   transition:
     background var(--transition),
     color var(--transition);
+}
+
+/* One keyboard focus ring for each control */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* ---------- Header ---------- */
@@ -176,87 +197,69 @@ header h1 {
   }
 }
 
-/* ---------- Header Icon Buttons ---------- */
-.header-icon-btn {
+/* ---------- Header Icon Buttons and Docs Link ---------- */
+.header-icon-btn,
+.github-link,
+.kofi-link,
+.docs-link {
   background: var(--bg-input);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  text-decoration: none;
+  transition:
+    background var(--transition),
+    border-color var(--transition),
+    color var(--transition);
+}
+
+.header-icon-btn,
+.github-link,
+.kofi-link {
   width: 36px;
   height: 36px;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.header-icon-btn {
   cursor: pointer;
   font-size: 1.8rem;
-  color: var(--text-primary);
-  transition:
-    background var(--transition),
-    border-color var(--transition),
-    color var(--transition);
 }
 
-.header-icon-btn:hover {
+.header-icon-btn:hover,
+.github-link:hover,
+.kofi-link:hover,
+.docs-link:hover {
   background: var(--border);
-}
-
-.github-link {
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  width: 36px;
-  height: 36px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   color: var(--text-primary);
-  transition:
-    background var(--transition),
-    border-color var(--transition),
-    color var(--transition);
-  text-decoration: none;
 }
 
-.github-link:hover {
-  background: var(--border);
+.docs-link {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 6px 12px;
 }
 
 .kofi-wrap {
   position: relative;
 }
 
-.kofi-link {
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  width: 36px;
-  height: 36px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-primary);
-  transition:
-    background var(--transition),
-    border-color var(--transition),
-    color var(--transition);
-  text-decoration: none;
-}
-
-.kofi-link:hover {
-  background: var(--border);
-}
-
+/* The tip has the inverted colors of the theme */
 .tip-tooltip {
   position: absolute;
   top: calc(100% + 10px);
   right: 0;
   width: max-content;
   max-width: min(520px, 90vw);
-  background: #1d1d1f;
-  border: 1px solid #3a3a3c;
+  background: var(--text-primary);
+  border: 1px solid var(--text-primary);
   border-radius: var(--radius-sm);
   padding: 10px 32px 10px 12px;
   font-size: 0.82rem;
-  color: #f5f5f7;
+  color: var(--bg-card);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
   z-index: 150;
   opacity: 0;
@@ -265,13 +268,6 @@ header h1 {
   transition:
     opacity 0.25s ease,
     transform 0.25s ease;
-}
-
-[data-theme="dark"] .tip-tooltip {
-  background: #f5f5f7;
-  border: 1px solid #d2d2d7;
-  color: #1d1d1f;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
 }
 
 .tip-tooltip.visible {
@@ -286,16 +282,8 @@ header h1 {
   right: 13px;
   width: 10px;
   height: 10px;
-  background: #1d1d1f;
-  border-top: 1px solid #3a3a3c;
-  border-left: 1px solid #3a3a3c;
+  background: var(--text-primary);
   transform: rotate(45deg);
-}
-
-[data-theme="dark"] .tip-tooltip-arrow {
-  background: #f5f5f7;
-  border-top: 1px solid #d2d2d7;
-  border-left: 1px solid #d2d2d7;
 }
 
 .tip-tooltip-close {
@@ -304,7 +292,8 @@ header h1 {
   right: 6px;
   background: none;
   border: none;
-  color: var(--text-secondary);
+  color: inherit;
+  opacity: 0.7;
   font-size: 1rem;
   cursor: pointer;
   padding: 2px 4px;
@@ -312,35 +301,7 @@ header h1 {
 }
 
 .tip-tooltip-close:hover {
-  color: #f5f5f7;
-}
-
-[data-theme="dark"] .tip-tooltip-close {
-  color: #6e6e73;
-}
-
-[data-theme="dark"] .tip-tooltip-close:hover {
-  color: #1d1d1f;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .tip-tooltip {
-    background: #f5f5f7;
-    border: 1px solid #d2d2d7;
-    color: #1d1d1f;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-  }
-  :root:not([data-theme="light"]) .tip-tooltip-arrow {
-    background: #f5f5f7;
-    border-top: 1px solid #d2d2d7;
-    border-left: 1px solid #d2d2d7;
-  }
-  :root:not([data-theme="light"]) .tip-tooltip-close {
-    color: #6e6e73;
-  }
-  :root:not([data-theme="light"]) .tip-tooltip-close:hover {
-    color: #1d1d1f;
-  }
+  opacity: 1;
 }
 
 /* ---------- Main Layout ---------- */
@@ -530,7 +491,7 @@ main {
   align-items: center;
   justify-content: center;
   background: rgba(52, 199, 89, 0.12);
-  color: var(--success);
+  color: var(--success-text);
   border-radius: var(--radius-sm);
 }
 
@@ -568,7 +529,6 @@ main {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0;
   margin-bottom: 12px;
 }
 
@@ -666,33 +626,6 @@ main {
   flex-shrink: 0;
 }
 
-.btn-forget {
-  background: var(--border);
-  color: var(--text-primary);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
-  padding: 6px 14px;
-  text-align: center;
-}
-
-.btn-forget:hover {
-  color: var(--danger);
-  border-color: var(--danger);
-}
-
-.btn-secondary {
-  background: var(--bg-input);
-  color: var(--text-primary);
-  border: 1px solid var(--border);
-}
-
-.btn-secondary:hover {
-  background: var(--border);
-}
-
 .device-list {
   display: flex;
   flex-direction: column;
@@ -740,7 +673,8 @@ main {
 }
 
 /* ---------- Buttons ---------- */
-.btn {
+.btn,
+.btn-forget {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -766,7 +700,7 @@ main {
 }
 
 .btn-primary {
-  background: var(--accent);
+  background: var(--accent-fill);
   color: #fff;
 }
 
@@ -780,7 +714,7 @@ main {
 }
 
 .btn-danger {
-  background: var(--danger);
+  background: var(--danger-fill);
   color: #fff;
 }
 
@@ -789,6 +723,7 @@ main {
 }
 
 .btn-small {
+  min-height: 32px;
   padding: 5px 12px;
   font-size: 0.78rem;
   background: var(--bg-input);
@@ -796,14 +731,35 @@ main {
   border: 1px solid var(--border);
 }
 
-.btn-small:hover {
+.btn-small:hover,
+.btn-secondary:hover {
   background: var(--border);
 }
 
-.btn-sm {
+.btn-sm,
+.btn-forget {
   padding: 6px 14px;
   font-size: 0.82rem;
   flex-shrink: 0;
+}
+
+/* After .btn, which has no border */
+.btn-secondary {
+  background: var(--bg-input);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+}
+
+/* The Forget button has the .btn-sm shape, with a darker fill */
+.btn-forget {
+  background: var(--border);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+}
+
+.btn-forget:hover {
+  color: var(--danger);
+  border-color: var(--danger);
 }
 
 /* ---------- Option Buttons (Input/Mode) ---------- */
@@ -816,6 +772,7 @@ main {
 .btn-option {
   flex: 1 1 auto;
   min-width: 100px;
+  min-height: 44px;
   padding: 12px 16px;
   gap: 6px;
   background: var(--bg-input);
@@ -825,12 +782,6 @@ main {
   font-size: 0.9rem;
   font-weight: 600;
   cursor: pointer;
-  outline: none;
-  transition:
-    background var(--transition),
-    border-color var(--transition),
-    color var(--transition),
-    opacity var(--transition);
 }
 
 .btn-option svg.btn-icon {
@@ -839,22 +790,43 @@ main {
   flex-shrink: 0;
 }
 
-.btn-option:focus,
-.btn-option:focus-visible {
-  outline: none !important;
-  box-shadow: none !important;
-  -webkit-focus-ring-color: transparent;
+/* A touch screen keeps :hover after a tap, so only a pointer gets it */
+@media (hover: hover) {
+  /* The border shows the hover. Accent text on this background has too little contrast. */
+  .btn-option:hover:not(:disabled, .active),
+  .profile-btn-wrap:hover .btn-option:not(:disabled, .active) {
+    border-color: var(--accent);
+  }
+
+  .profile-btn-wrap:hover .btn-option:not(.active) + .profile-menu-btn {
+    border-color: var(--accent);
+  }
+
+  .profile-menu-btn:hover {
+    color: var(--text-secondary);
+  }
 }
 
-.btn-option:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+.btn-option:active:not(:disabled) {
+  background: var(--border);
+  transform: scale(0.97);
 }
 
 .btn-option.active {
-  background: var(--accent);
+  background: var(--accent-fill);
   color: #fff;
+  border-color: var(--accent-fill);
+}
+
+.btn-option.active:active:not(:disabled) {
+  background: var(--accent-active);
+}
+
+/* A media button after a sent press. It is not a selected state. */
+.btn-option.sent {
   border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
 /* ---------- Subwoofer Status (inline in device info) ---------- */
@@ -872,12 +844,12 @@ main {
 
 .badge-connected {
   background: rgba(52, 199, 89, 0.15);
-  color: var(--success);
+  color: var(--success-text);
 }
 
 .badge-disconnected {
   background: rgba(255, 59, 48, 0.15);
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .badge-muted {
@@ -911,13 +883,23 @@ main {
   color: var(--text-primary);
   font-size: 0.85rem;
   font-family: inherit;
-  outline: none;
   margin-bottom: 4px;
   transition: border-color var(--transition);
 }
 
 .profile-name-input:focus {
   border-color: var(--accent);
+}
+
+/* After :focus, because the field has focus while it shows an error */
+.profile-name-input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.confirm-dialog .field-error {
+  margin: 4px 0 0;
+  font-size: 0.8rem;
+  color: var(--danger);
 }
 
 .profile-name-input::placeholder {
@@ -939,6 +921,7 @@ main {
   display: flex;
   align-items: center;
   justify-content: center;
+  min-width: 44px;
   padding: 0 8px;
   border: 2px solid var(--border);
   border-left: 1px solid var(--border);
@@ -949,27 +932,26 @@ main {
   line-height: 1;
   cursor: pointer;
   transition:
+    background var(--transition),
     color var(--transition),
-    border-color var(--transition);
+    border-color var(--transition),
+    opacity var(--transition);
 }
 
-.profile-btn-wrap:hover .btn-option:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.profile-btn-wrap:hover .profile-menu-btn:not(:disabled) {
-  border-color: var(--accent);
+/* The two parts of a profile button do not separate on a press */
+.profile-btn-wrap .btn-option:active {
+  transform: none;
 }
 
 .profile-btn-wrap .btn-option.active + .profile-menu-btn {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
   color: #fff;
 }
 
-.profile-menu-btn:hover {
-  color: var(--text-secondary);
+/* The menu part dims with a disabled active profile. It stays usable. */
+.profile-btn-wrap .btn-option.active:disabled + .profile-menu-btn {
+  opacity: 0.4;
 }
 
 .profile-popover {
@@ -984,8 +966,10 @@ main {
 }
 
 .profile-popover-action {
-  display: block;
+  display: flex;
+  align-items: center;
   width: 100%;
+  min-height: 44px;
   padding: 10px 14px;
   border: none;
   background: none;
@@ -1000,12 +984,17 @@ main {
   background: var(--bg-input);
 }
 
+/* The popover clips its overflow, so the ring is inside the item */
+.profile-popover-action:focus-visible {
+  outline-offset: -2px;
+}
+
 .profile-popover-action.danger {
   color: var(--danger);
 }
 
 .profile-popover-action.danger:hover {
-  background: rgba(229, 62, 62, 0.1);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
 
 /* ---------- Confirm Modal ---------- */
@@ -1053,14 +1042,16 @@ main {
 
 .confirm-close {
   position: absolute;
-  top: 12px;
-  right: 12px;
+  top: 4px;
+  right: 4px;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-sm);
   background: none;
   border: none;
   color: var(--text-muted);
   font-size: 1.2rem;
   cursor: pointer;
-  padding: 4px;
   line-height: 1;
 }
 
@@ -1233,7 +1224,6 @@ input[type="range"] {
   height: 6px;
   background: var(--slider-track);
   border-radius: 3px;
-  outline: none;
   transition: background var(--transition);
 }
 
@@ -1404,7 +1394,6 @@ input[type="range"]::-moz-range-track {
 }
 
 .card-body {
-  overflow: visible;
   transition:
     max-height 0.3s ease,
     opacity 0.2s ease,
@@ -1448,7 +1437,6 @@ input[type="range"]::-moz-range-track {
   border: 2px dashed var(--border);
   border-radius: var(--radius);
   background: transparent;
-  box-sizing: border-box;
 }
 
 /* ---------- Notification Log ---------- */
@@ -1526,16 +1514,20 @@ input[type="range"]::-moz-range-track {
 .error-toast,
 .info-toast {
   position: fixed;
-  bottom: 20px;
-  left: 50%;
-  transform: translateX(-50%) translateY(100px);
+  /* Over the dialog overlay (300), inside 16px gutters */
+  left: 16px;
+  right: 16px;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  width: fit-content;
+  margin: 0 auto;
+  transform: translateY(100px);
   color: #fff;
   padding: 12px 24px;
   border-radius: var(--radius-sm);
   font-size: 0.9rem;
   font-weight: 500;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
-  z-index: 200;
+  z-index: 400;
   opacity: 0;
   transition:
     opacity 0.3s ease,
@@ -1544,16 +1536,17 @@ input[type="range"]::-moz-range-track {
 }
 
 .error-toast {
-  background: var(--danger);
+  background: var(--danger-fill);
 }
 
 .info-toast {
-  background: var(--success);
+  background: var(--text-primary);
+  color: var(--bg-card);
 }
 
 .error-toast.visible,
 .info-toast.visible {
-  transform: translateX(-50%) translateY(0);
+  transform: translateY(0);
   opacity: 1;
   pointer-events: auto;
 }
@@ -1622,16 +1615,28 @@ input[type="range"]::-moz-range-track {
 }
 
 @media (max-width: 400px) {
+  /* Two rows: the title and the links, then the status for each text */
   header {
+    flex-wrap: wrap;
+    gap: 2px 8px;
     padding: 10px 12px;
+  }
+
+  .header-right {
+    display: contents;
+  }
+
+  .header-left {
+    margin-right: auto;
+  }
+
+  .connection-status {
+    order: 1;
+    flex-basis: 100%;
   }
 
   header h1 {
     font-size: 1.05rem;
-  }
-
-  .header-right {
-    gap: 8px;
   }
 
   .header-icon-btn,
@@ -1650,12 +1655,21 @@ input[type="range"]::-moz-range-track {
     font-size: 0.78rem;
   }
 
-  .status-text {
-    display: none;
-  }
-
   .slider-row {
     gap: 8px;
+  }
+}
+
+/* The Sound Profiles heading stays on one line beside a shorter button label */
+@media (max-width: 399px) {
+  .label-wide {
+    display: none;
+  }
+}
+
+@media (max-width: 349px) {
+  .label-mid {
+    display: none;
   }
 }
 
@@ -1682,24 +1696,18 @@ input[type="range"]::-moz-range-track {
   }
 }
 
-/* ---------- Link to the documentation ---------- */
+/* Near-zero times keep transitionend events. The spinner shows progress. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 
-.docs-link {
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: var(--text-secondary);
-  text-decoration: none;
-  padding: 6px 12px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  transition:
-    background var(--transition),
-    border-color var(--transition),
-    color var(--transition);
-}
-
-.docs-link:hover {
-  background: var(--border);
-  color: var(--text-primary);
+  .spinner {
+    animation-duration: 0.8s !important;
+    animation-iteration-count: infinite !important;
+  }
 }

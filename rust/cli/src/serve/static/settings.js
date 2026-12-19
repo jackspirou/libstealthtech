@@ -9,9 +9,21 @@
   var ST = window.StealthTech;
   var $ = ST.$;
   var showModal = ST.showModal;
+  var showConfirm = ST.showConfirm;
+  var showToast = ST.showToast;
   var trackEvent = ST.trackEvent;
 
   // ---------- Settings Modal ----------
+
+  // One theme button, shown as selected when it is the current theme
+  function themeButton(value, label, theme) {
+    var selected = value === theme;
+    return (
+      '<button class="btn btn-option settings-theme-btn' +
+      (selected ? " active" : "") +
+      '" aria-pressed="' + selected + '" data-theme-val="' + value + '">' + label + "</button>"
+    );
+  }
 
   function showSettings() {
     var theme = ST.theme();
@@ -20,15 +32,9 @@
         '<div class="settings-section">' +
         '<span class="settings-label">Appearance</span>' +
         '<div class="button-group">' +
-        '<button class="btn btn-option settings-theme-btn' +
-        (theme === "auto" ? " active" : "") +
-        '" data-theme-val="auto">Auto</button>' +
-        '<button class="btn btn-option settings-theme-btn' +
-        (theme === "light" ? " active" : "") +
-        '" data-theme-val="light">Light</button>' +
-        '<button class="btn btn-option settings-theme-btn' +
-        (theme === "dark" ? " active" : "") +
-        '" data-theme-val="dark">Dark</button>' +
+        themeButton("auto", "Auto", theme) +
+        themeButton("light", "Light", theme) +
+        themeButton("dark", "Dark", theme) +
         "</div>" +
         "</div>" +
         '<div class="settings-section">' +
@@ -58,35 +64,62 @@
       btn.addEventListener("click", function () {
         ST.setTheme(btn.getAttribute("data-theme-val"));
         themeBtns.forEach(function (b) {
-          b.classList.remove("active");
+          b.classList.toggle("active", b === btn);
+          b.setAttribute("aria-pressed", b === btn ? "true" : "false");
         });
-        btn.classList.add("active");
       });
     });
 
     m.overlay.querySelector(".settings-reset-btn").addEventListener("click", function () {
-      ST.resetLayout();
       m.close();
+      ST.resetLayout();
+      showToast("Layout reset");
     });
 
     m.overlay.querySelector(".settings-reset-tip-btn").addEventListener("click", function () {
-      StealthTech.resetTip();
       m.close();
+      StealthTech.resetTip();
+      showToast("Tips reset");
     });
 
     m.overlay.querySelector(".settings-forget-devices-btn").addEventListener("click", function () {
-      StealthTech.forgetDevices();
       m.close();
+      StealthTech.forgetDevices();
+      showToast("Saved devices forgotten");
     });
 
+    // The Settings dialog closes first, so that the question can open
     m.overlay.querySelector(".settings-clear-profiles-btn").addEventListener("click", function () {
-      StealthTech.clearProfiles();
       m.close();
+      var count = StealthTech.profileCount();
+      function clear() {
+        StealthTech.clearProfiles();
+        showToast(count === 0 ? "No sound profiles to delete" : "Sound profiles deleted");
+      }
+      // With no valid profile, the clear still removes a stored value that has a bad shape
+      if (count === 0) {
+        clear();
+        return;
+      }
+      showConfirm(
+        "Delete all sound profiles?",
+        "This deletes " + count + (count === 1 ? " sound profile" : " sound profiles") + ". You cannot undo this.",
+        clear,
+        "Delete All",
+      );
     });
 
     m.overlay.querySelector(".settings-reset-all-btn").addEventListener("click", function () {
-      StealthTech.resetAll();
       m.close();
+      showConfirm(
+        "Reset everything?",
+        "This resets the appearance, the layout, and the tips, forgets the saved devices, and deletes all sound profiles. You cannot undo this.",
+        function () {
+          StealthTech.resetAll();
+          showToast("Everything reset");
+        },
+        "Reset All",
+      );
     });
   }
 
