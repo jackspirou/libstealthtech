@@ -89,6 +89,13 @@
     { el: $("#skip-back-btn"), action: "skip", value: 2, label: "Previous track" },
   ];
 
+  // The storage key of the saved device of each transport. Each transport
+  // reads and writes its own key. Forget Saved Devices removes both.
+  var DEVICE_KEYS = {
+    server: "stealthtech-last-device",
+    bluetooth: "stealthtech-last-bt-device",
+  };
+
   // The saved device row and the "or" divider of each transport
   var savedDeviceRows = [$("#server-saved-device"), $("#bt-saved-device")];
   var scanDividers = [$("#server-scan-divider"), $("#bt-scan-divider")];
@@ -338,6 +345,8 @@
 
   // ---------- Transport abstraction ----------
 
+  // The inline script in index.html reads the same key before this file loads
+  var MODE_KEY = "stealthtech-mode";
   var transports = {};
   var activeMode = null; // set after transports register
   var transportResolved = false;
@@ -376,7 +385,7 @@
       // Set activeMode FIRST so isActiveTransport guards take effect immediately
       var oldMode = activeMode;
       activeMode = mode;
-      storage.set("stealthtech-mode", mode);
+      storage.set(MODE_KEY, mode);
 
       // Update tab visuals
       modeTabs.forEach(function (tab) {
@@ -423,7 +432,7 @@
   function resolveTransports() {
     transportResolved = true;
     var names = Object.keys(transports);
-    var saved = storage.get("stealthtech-mode");
+    var saved = storage.get(MODE_KEY);
 
     // Show or hide tabs based on how many transports registered
     if (modeTabsContainer) {
@@ -1333,6 +1342,7 @@
 
   window.StealthTech = {
     storage: storage,
+    deviceKeys: DEVICE_KEYS,
     registerTransport: registerTransport,
     getActiveTransport: getActiveTransport,
     isActiveTransport: isActiveTransport,
@@ -1379,8 +1389,8 @@
       hideTip();
     },
     forgetDevices: function () {
-      storage.remove("stealthtech-last-device");
-      storage.remove("stealthtech-last-bt-device");
+      storage.remove(DEVICE_KEYS.server);
+      storage.remove(DEVICE_KEYS.bluetooth);
       savedDeviceRows.forEach(function (row) {
         if (row) { row.style.display = "none"; row.innerHTML = ""; }
       });

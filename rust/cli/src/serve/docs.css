@@ -17,6 +17,8 @@
   max-width: 800px;
   margin: 0 auto;
   padding: 32px 24px 60px;
+  /* A long path, name, or URL breaks at the edge of a narrow screen */
+  overflow-wrap: break-word;
 }
 
 .doc-content article {
