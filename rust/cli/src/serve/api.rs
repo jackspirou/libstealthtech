@@ -17,10 +17,10 @@ use tokio::sync::broadcast;
 use libstealthtech_core::ble::scanner::{DiscoveredDevice, SCAN_WINDOW, SEARCH_LIMIT};
 use libstealthtech_core::device::StealthTechDevice;
 use libstealthtech_core::protocol::characteristics::{
-    LATEST_DSP_VERSION, LATEST_EQ_VERSION, LATEST_MCU_VERSION,
+    LATEST_BT_VERSION, LATEST_DSP_VERSION, LATEST_EQ_VERSION, LATEST_MCU_VERSION,
 };
 use libstealthtech_core::protocol::commands::{
-    ActionValue, Command, ConfigShape, Input, Response, SoundMode,
+    ActionValue, Command, ConfigShape, Input, ProtocolError, Response, SoundMode,
 };
 use libstealthtech_core::{ConnectionConfig, DeviceState};
 use uuid::Uuid;
@@ -67,6 +67,7 @@ struct FirmwareStatusResponse {
     mcu: FirmwareComponentResponse,
     dsp: FirmwareComponentResponse,
     eq: FirmwareComponentResponse,
+    bt: FirmwareComponentResponse,
     update_available: bool,
 }
 
@@ -84,6 +85,7 @@ impl DeviceStateResponse {
         let firmware = if state.mcu_version.is_some()
             || state.dsp_version.is_some()
             || state.eq_version.is_some()
+            || state.bt_version.is_some()
         {
             Some(FirmwareStatusResponse {
                 mcu: FirmwareComponentResponse {
@@ -104,6 +106,11 @@ impl DeviceStateResponse {
                     current: state.eq_version.map(|v| format!("{v}")),
                     latest: format!("{LATEST_EQ_VERSION}"),
                     up_to_date: state.eq_version.map(|v| v.is_at_least(&LATEST_EQ_VERSION)),
+                },
+                bt: FirmwareComponentResponse {
+                    current: state.bt_version.map(|v| format!("{v}")),
+                    latest: format!("{LATEST_BT_VERSION}"),
+                    up_to_date: state.bt_version.map(|v| v.is_at_least(&LATEST_BT_VERSION)),
                 },
                 update_available: state.firmware_update_available().unwrap_or(false),
             })
@@ -309,16 +316,27 @@ async fn forward_notifications(
     }
 }
 
-/// Whether the device has answered the state and version requests in full.
-///
-/// The connect handler replies when this is true, or at its time limit. The
-/// fields are the fields of the connect response that the device reports:
-/// the status notifications and the three firmware versions in
-/// `docs/protocol-mapping.md`.
-///
-/// The rule is strict. A device in standby or in Manual sound mode does not
-/// report each field, so the handler then waits for the full time limit.
-fn burst_complete(state: &DeviceState) -> bool {
+/// Collect notifications into `burst` until `done` is true or `timeout` elapses.
+async fn collect_until<S>(
+    stream: &mut S,
+    timeout: Duration,
+    tx: &broadcast::Sender<Utf8Bytes>,
+    view: &DeviceView,
+    burst: &mut Vec<Utf8Bytes>,
+    done: impl Fn(&DeviceState) -> bool,
+) where
+    S: Stream<Item = ValueNotification> + Unpin,
+{
+    let deadline = tokio::time::Instant::now() + timeout;
+    while !done(&view.state.snapshot())
+        && let Ok(Some(notification)) = tokio::time::timeout_at(deadline, stream.next()).await
+    {
+        burst.extend(apply_notification(tx, view, &notification));
+    }
+}
+
+/// Whether the device has answered the state request in full.
+fn state_burst_complete(state: &DeviceState) -> bool {
     state.volume.is_some()
         && state.bass.is_some()
         && state.treble.is_some()
@@ -329,12 +347,17 @@ fn burst_complete(state: &DeviceState) -> bool {
         && state.power.is_some()
         && state.quiet_couch.is_some()
         && state.subwoofer_connected.is_some()
-        && state.config_shape.is_some()
+        && state.layout.is_some()
         && state.input.is_some()
         && state.sound_mode.is_some()
-        && state.mcu_version.is_some()
+}
+
+/// Whether the device has reported all four firmware component versions.
+fn firmware_burst_complete(state: &DeviceState) -> bool {
+    state.mcu_version.is_some()
         && state.dsp_version.is_some()
         && state.eq_version.is_some()
+        && state.bt_version.is_some()
 }
 
 /// JSON payload for discovered BLE devices.
@@ -598,25 +621,35 @@ async fn connect(state: AppState, address: String) -> axum::response::Response {
         Ok(mut stream) => {
             let tx = state.notifications_tx.clone();
 
-            // Request a full state dump and firmware version from the device
+            // Request state first and let its burst drain before requesting
+            // firmware versions; sending both back-to-back drops trailing
+            // version notifications on the MCU/QCC3008 queue.
+            let mut burst = Vec::new();
             if let Err(e) = device.request_state().await {
                 tracing::warn!(error = %e, "Failed to request initial state");
             }
+            collect_until(
+                &mut stream,
+                Duration::from_millis(800),
+                &tx,
+                &view,
+                &mut burst,
+                state_burst_complete,
+            )
+            .await;
+
             if let Err(e) = device.request_firmware_version().await {
                 tracing::warn!(error = %e, "Failed to request firmware version");
             }
-
-            // Collect the notification burst (individual field updates) until
-            // the state is complete, for 500 ms at most. The forwarder sends
-            // the messages of the burst after the session starts.
-            let mut burst = Vec::new();
-            let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
-            while !burst_complete(&view.state.snapshot())
-                && let Ok(Some(notification)) =
-                    tokio::time::timeout_at(deadline, stream.next()).await
-            {
-                burst.extend(apply_notification(&tx, &view, &notification));
-            }
+            collect_until(
+                &mut stream,
+                Duration::from_millis(600),
+                &tx,
+                &view,
+                &mut burst,
+                firmware_burst_complete,
+            )
+            .await;
 
             Some(forward_notifications(burst, stream, tx, view.clone()))
         }
@@ -691,7 +724,7 @@ async fn set_input(
     with_device(&state, async |device| device.set_input(input).await).await
 }
 
-/// POST /api/mode -- set sound mode (movies/music/tv/news/manual).
+/// POST /api/mode -- set sound mode (movies/music/tv/news).
 async fn set_mode(
     State(state): State<AppState>,
     Json(payload): Json<ModeRequest>,
@@ -767,7 +800,7 @@ async fn set_config_shape(
     with_device(&state, async |device| device.set_config_shape(shape).await).await
 }
 
-/// POST /api/play-pause -- send play/pause media command.
+/// POST /api/play-pause -- send play/pause media command (0=play, 1=pause).
 async fn set_play_pause(
     State(state): State<AppState>,
     Json(payload): Json<ValueU8Request>,
@@ -778,7 +811,7 @@ async fn set_play_pause(
     .await
 }
 
-/// POST /api/skip -- send skip track media command (0=forward, 1=back).
+/// POST /api/skip -- send skip track media command (2=previous, 3=next).
 async fn set_skip(
     State(state): State<AppState>,
     Json(payload): Json<ValueU8Request>,
@@ -884,10 +917,18 @@ where
     }
 }
 
+fn device_error_status(err: &anyhow::Error) -> StatusCode {
+    if err.downcast_ref::<ProtocolError>().is_some() {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::INTERNAL_SERVER_ERROR
+    }
+}
+
 /// Take the device session, run an async operation, and return the updated state.
 ///
-/// Returns 400 if no device is connected, 500 on operation failure, or 200
-/// with the updated device state JSON on success.
+/// Returns 400 if no device is connected or validation fails, 500 on BLE
+/// operation failure, or 200 with the updated device state JSON on success.
 async fn with_device<F>(state: &AppState, op: F) -> axum::response::Response
 where
     F: AsyncFnOnce(&mut StealthTechDevice) -> anyhow::Result<()>,
@@ -912,7 +953,7 @@ where
     match op(device).await {
         Ok(()) => Json(DeviceStateResponse::from_device(device)).into_response(),
         Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
+            device_error_status(&e),
             Json(serde_json::json!({ "error": format!("{}", e) })),
         )
             .into_response(),
@@ -1081,37 +1122,94 @@ mod tests {
     }
 
     #[test]
-    fn connect_wait_ends_only_after_the_full_state_and_the_three_versions() {
-        let movies = Some(SoundMode::Movies);
-        let rows = [
-            (
-                "full state and versions",
-                vec![state_answer(true, movies), version_answer(3)],
-                true,
-            ),
-            ("no answer", vec![], false),
-            ("no version answer", vec![state_answer(true, movies)], false),
-            (
-                "two of three versions",
-                vec![state_answer(true, movies), version_answer(2)],
-                false,
-            ),
-            ("no state answer", vec![version_answer(3)], false),
-            // Manual mode has no read value, so the device reports no sound mode.
-            (
-                "Manual sound mode",
-                vec![state_answer(true, None), version_answer(3)],
-                false,
-            ),
-            // After the power report, the audio reports of a device in standby are discarded.
-            (
-                "standby",
-                vec![state_answer(false, movies), version_answer(3)],
-                false,
-            ),
-        ];
-        for (name, answers, complete) in rows {
-            assert_eq!(burst_complete(&state_after(&answers)), complete, "{name}");
+    fn device_error_status_maps_protocol_validation_errors_to_bad_request() {
+        let validation: anyhow::Error = ProtocolError::OutOfRange {
+            value: 0,
+            min: 2,
+            max: 3,
         }
+        .into();
+        assert_eq!(device_error_status(&validation), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            device_error_status(&anyhow::anyhow!("BLE disconnected")),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
+
+    #[test]
+    fn state_and_firmware_burst_predicates_check_their_respective_fields() {
+        let movies = Some(SoundMode::Movies);
+        assert!(state_burst_complete(&state_after(&[state_answer(
+            true, movies
+        )])));
+        assert!(!state_burst_complete(&state_after(&[])));
+        assert!(!state_burst_complete(&state_after(&[state_answer(
+            true, None
+        )])));
+        // After the power report, audio reports of a device in standby are discarded.
+        assert!(!state_burst_complete(&state_after(&[state_answer(
+            false, movies
+        )])));
+        // Real units report layout IDs up to 14 (for example 5 for L-Shape),
+        // which are outside the 0-3 ConfigShape enum.
+        assert!(state_burst_complete(&state_after(&[vec![
+            Response::Volume(18),
+            Response::Bass(10),
+            Response::Treble(10),
+            Response::CenterVolume(15),
+            Response::RearVolume(15),
+            Response::Balance(50),
+            Response::MuteState(false),
+            Response::Power(true),
+            Response::QuietMode(false),
+            Response::SubwooferConnected(true),
+            Response::Layout(5),
+            Response::CurrentInput(Input::HdmiArc),
+            Response::CurrentSoundMode(SoundMode::Movies),
+        ]])));
+
+        assert!(!firmware_burst_complete(&state_after(&[version_answer(3)])));
+        assert!(firmware_burst_complete(&state_after(&[version_answer(4)])));
+    }
+
+    #[tokio::test]
+    async fn collect_until_stops_at_phase_boundary_and_leaves_later_packets_for_next_phase() {
+        let (tx, _rx) = broadcast::channel(32);
+        let view = DeviceView {
+            name: None,
+            address: "AA:BB".to_string(),
+            state: Default::default(),
+        };
+        let fw_packet = |fw_type: u8, major: u8, minor: u8| ValueNotification {
+            uuid: CHAR_UPSTREAM,
+            service_uuid: SERVICE_STEALTHTECH,
+            value: vec![0xCC, 0x06, 0xAA, 0x01, 0x03, fw_type, major, minor],
+        };
+        let mut stream = futures::stream::iter([
+            fw_packet(1, 1, 71),
+            fw_packet(2, 1, 68),
+            fw_packet(3, 1, 23),
+            fw_packet(4, 3, 0),
+            ValueNotification {
+                uuid: CHAR_UPSTREAM,
+                service_uuid: SERVICE_STEALTHTECH,
+                value: vec![0xCC, 0x05, 0xAA, 0x01, 20],
+            },
+        ]);
+        let mut burst = Vec::new();
+        collect_until(
+            &mut stream,
+            Duration::from_millis(200),
+            &tx,
+            &view,
+            &mut burst,
+            firmware_burst_complete,
+        )
+        .await;
+
+        assert!(firmware_burst_complete(&view.state.snapshot()));
+        // The trailing volume packet stays in the stream after the 4th version completes the phase.
+        assert!(view.state.snapshot().volume.is_none());
+        assert!(stream.next().await.is_some());
     }
 }

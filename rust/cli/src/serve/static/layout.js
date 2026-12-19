@@ -50,9 +50,11 @@
         body.style.maxHeight = "0";
       }
       card.classList.add("collapsed");
+      body.inert = true;
       header.setAttribute("aria-expanded", "false");
     } else {
       card.classList.remove("collapsed");
+      body.inert = false;
       header.setAttribute("aria-expanded", "true");
       ST.showStaleLog(card);
       if (animate) {
@@ -76,13 +78,16 @@
     }
   }
 
+  // The cards that start collapsed
+  var COLLAPSED_BY_DEFAULT = ["log", "music"];
+
   function initCollapse() {
     var state = Object.assign({}, collapsedState);
 
-    // Default log card to collapsed if user hasn't explicitly toggled it
-    if (!state.hasOwnProperty("log")) {
-      state["log"] = true;
-    }
+    // Collapse these cards if the user has not toggled them
+    COLLAPSED_BY_DEFAULT.forEach(function (id) {
+      if (!state.hasOwnProperty(id)) state[id] = true;
+    });
 
     // Default profiles card based on whether any profiles exist
     if (!state.hasOwnProperty("profiles")) {
@@ -123,7 +128,7 @@
   // ---------- Card Drag-and-Drop ----------
 
   var ORDER_KEY = "stealthtech-card-order";
-  var DEFAULT_ORDER = ["connection", "system", "profiles", "input", "mode", "volume", "eq", "shape", "log"];
+  var DEFAULT_ORDER = ["connection", "system", "profiles", "input", "music", "mode", "volume", "eq", "shape", "log"];
 
   function loadOrder() {
     try {
@@ -154,11 +159,12 @@
         sorted.push(id);
       }
     });
-    // Append any cards not in the saved order
-    DEFAULT_ORDER.forEach(function (id) {
-      if (sorted.indexOf(id) === -1 && cards[id]) {
-        sorted.push(id);
-      }
+    // A card that the saved order does not have goes after the card that
+    // comes before it in the default order
+    DEFAULT_ORDER.forEach(function (id, i) {
+      if (sorted.indexOf(id) !== -1 || !cards[id]) return;
+      var before = sorted.indexOf(DEFAULT_ORDER[i - 1]);
+      sorted.splice(before === -1 ? sorted.length : before + 1, 0, id);
     });
 
     sorted.forEach(function (id) {
@@ -340,7 +346,7 @@
     collapsedState = {};
     applyOrder(DEFAULT_ORDER);
     $$("[data-card-id]").forEach(function (card) {
-      var collapse = card.dataset.cardId === "log";
+      var collapse = COLLAPSED_BY_DEFAULT.indexOf(card.dataset.cardId) !== -1;
       setCardCollapsed(card, collapse, false);
     });
   }

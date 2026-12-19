@@ -237,10 +237,50 @@
                 <button class="btn btn-option" data-input="optical"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>Optical</button>
             </div>
             <div class="button-group media-controls" id="media-controls" style="display:none">
-                <button class="btn btn-option" id="skip-back-btn" aria-label="Previous track">&#9198;</button>
-                <button class="btn btn-option" id="play-pause-btn" aria-label="Play/Pause">&#9199;</button>
-                <button class="btn btn-option" id="skip-fwd-btn" aria-label="Next track">&#9197;</button>
+                <button class="btn btn-option" id="skip-back-btn" aria-label="Previous track" title="Previous track"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg></button>
+                <button class="btn btn-option" id="play-btn" aria-label="Play" title="Play"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg></button>
+                <button class="btn btn-option" id="pause-btn" aria-label="Pause" title="Pause"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></button>
+                <button class="btn btn-option" id="skip-fwd-btn" aria-label="Next track" title="Next track"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg></button>
             </div>
+            </div>
+        </section>
+
+        <!-- Play Music: the steps to send Bluetooth audio to the couch -->
+        <section class="card" id="music-card" data-card-id="music">
+            <div class="card-header" role="button" tabindex="0" aria-expanded="true">
+                <span class="chevron" aria-hidden="true"></span>
+                <h2>Play Music</h2>
+                <span class="card-summary">Setup guide</span>
+                <span class="drag-handle" aria-hidden="true"></span>
+            </div>
+            <div class="card-body">
+            <p class="guide-lead">Your phone or computer sends music to the couch over Bluetooth audio. This page stays the remote.</p>
+            <ol class="guide-steps" role="list">
+                <li>
+                    <strong>Get the couch ready</strong>
+                    <p>Connect this page to your couch and turn on Power.</p>
+                </li>
+                <li>
+                    <strong>Select the Bluetooth input</strong>
+                    <div class="button-group">
+                        <button class="btn btn-option" data-input="bluetooth"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg>Bluetooth</button>
+                    </div>
+                    <p>This page can lose its connection when the input changes. That is normal. Continue with step 3.</p>
+                </li>
+                <li>
+                    <strong>Pair your phone or computer</strong>
+                    <p>Open its Bluetooth settings and select &ldquo;StealthTech Sound + Charge&rdquo;. If that name is not in the list, hold the Input button on the center channel for 3 seconds, until the front lights flash.</p>
+                </li>
+                <li>
+                    <strong>Start your music</strong>
+                    <p>Start at a low volume, because the volume of your phone or computer can also set the Master volume. On a computer, select &ldquo;StealthTech Sound + Charge&rdquo; as the sound output.</p>
+                </li>
+                <li>
+                    <strong>Connect this page again</strong>
+                    <p>If this page lost its connection, connect again in the Connection card. If Reconnect fails, use Scan for Devices. The couch can take a minute or two to show in the list. If the list has two entries, select the one marked Paired.</p>
+                </li>
+            </ol>
+            <p class="guide-note">Playback controls show in Input Source while Bluetooth is the input. For TV sound, select your TV input there again.</p>
             </div>
         </section>
 
@@ -272,17 +312,17 @@
             <div class="slider-group">
                 <div class="slider-row">
                     <label for="volume-slider">Master</label>
-                    <input type="range" id="volume-slider" min="0" max="36" value="0" aria-label="Master volume">
+                    <input type="range" id="volume-slider" min="0" max="36" value="0" aria-label="Master volume" aria-valuetext="0%">
                     <span class="slider-value" id="volume-value">0%</span>
                 </div>
                 <div class="slider-row">
                     <label for="center-volume-slider">Center</label>
-                    <input type="range" id="center-volume-slider" min="0" max="30" value="0" aria-label="Center volume">
+                    <input type="range" id="center-volume-slider" min="0" max="30" value="0" aria-label="Center volume" aria-valuetext="0%">
                     <span class="slider-value" id="center-volume-value">0%</span>
                 </div>
                 <div class="slider-row">
                     <label for="rear-volume-slider">Rear</label>
-                    <input type="range" id="rear-volume-slider" min="0" max="30" value="0" aria-label="Rear volume">
+                    <input type="range" id="rear-volume-slider" min="0" max="30" value="0" aria-label="Rear volume" aria-valuetext="0%">
                     <span class="slider-value" id="rear-volume-value">0%</span>
                 </div>
             </div>
@@ -300,18 +340,18 @@
             <div class="slider-group">
                 <div class="slider-row">
                     <label for="bass-slider">Bass</label>
-                    <input type="range" id="bass-slider" min="0" max="20" value="0" aria-label="Bass level">
+                    <input type="range" id="bass-slider" min="0" max="20" value="0" aria-label="Bass level" aria-valuetext="0%">
                     <span class="slider-value" id="bass-value">0%</span>
                 </div>
                 <div class="slider-row">
                     <label for="treble-slider">Treble</label>
-                    <input type="range" id="treble-slider" min="0" max="20" value="0" aria-label="Treble level">
+                    <input type="range" id="treble-slider" min="0" max="20" value="0" aria-label="Treble level" aria-valuetext="0%">
                     <span class="slider-value" id="treble-value">0%</span>
                 </div>
                 <div class="slider-row">
                     <label for="balance-slider">Balance</label>
                     <span class="slider-label-left">L</span>
-                    <input type="range" id="balance-slider" min="0" max="100" value="50" aria-label="Left/right balance">
+                    <input type="range" id="balance-slider" min="0" max="100" value="50" aria-label="Left/right balance" aria-valuetext="50%">
                     <span class="slider-label-right">R</span>
                     <span class="slider-value" id="balance-value">50%</span>
                 </div>

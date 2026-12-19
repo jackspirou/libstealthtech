@@ -51,7 +51,7 @@ All custom events tracked across the app.
 |---|---|---|
 | `toggle` | `control`, `state` | Power, mute, or quiet couch toggled |
 | `input_select` | `input` | Input source changed (hdmi/bluetooth/aux/optical) |
-| `mode_select` | `mode` | Sound mode changed (movies/music/tv/news/manual) |
+| `mode_select` | `mode` | Sound mode changed (movies/music/tv/news) |
 | `shape_select` | `shape` | Couch shape changed (straight/lshape/ushape/pit) |
 | `slider_change` | `slider`, `value` | Volume, bass, treble, balance, center, or rear adjusted |
 | `media_control` | `action` | Play/pause or skip track |
@@ -87,14 +87,14 @@ Register these at **Admin > Data Display > Custom Definitions > Create custom di
 | Control Name | Event | `control` | Which toggle was used (power, mute, quiet) |
 | Toggle State | Event | `state` | Whether toggle was turned on or off |
 | Input Source | Event | `input` | Selected input (hdmi, bluetooth, aux, optical) |
-| Sound Mode | Event | `mode` | Selected sound mode (movies, music, tv, news, manual) |
+| Sound Mode | Event | `mode` | Selected sound mode (movies, music, tv, news) |
 | Couch Shape | Event | `shape` | Selected couch shape (straight, lshape, ushape, pit) |
 | Slider Name | Event | `slider` | Which slider was adjusted (volume, bass, treble, balance, center-volume, rear-volume) |
 | Transport Mode | Event | `transport` | Connection method (server or bluetooth) |
 | Device Name | Event | `device_name` | Name of the connected StealthTech device |
 | Profile Name | Event | `name` | Name of the sound profile |
 | Media Action | Event | `action` | Media control action (play-pause, skip) |
-| Card ID | Event | `card` | Which card section (connection, system, profiles, input, mode, volume, eq, shape, log) |
+| Card ID | Event | `card` | Which card section (connection, system, profiles, input, music, mode, volume, eq, shape, log) |
 | Card Collapsed | Event | `collapsed` | Whether the card was collapsed (true) or expanded (false) |
 | Theme | Event | `theme` | Selected theme (auto, light, dark) |
 | Times Dismissed | Event | `times_dismissed` | Number of times the user has dismissed the Ko-fi tip |

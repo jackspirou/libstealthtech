@@ -14,9 +14,9 @@
 use wasm_bindgen::prelude::*;
 
 use libstealthtech_protocol::characteristics::{
-    CHAR_UPSTREAM, FirmwareComponentVersion, LATEST_DSP_VERSION, LATEST_EQ_VERSION,
-    LATEST_MCU_VERSION, MAX_BALANCE, MAX_BASS, MAX_CENTER_VOLUME, MAX_REAR_VOLUME, MAX_TREBLE,
-    MAX_VOLUME, SERVICE_STEALTHTECH,
+    CHAR_UPSTREAM, FirmwareComponentVersion, LATEST_BT_VERSION, LATEST_DSP_VERSION,
+    LATEST_EQ_VERSION, LATEST_MCU_VERSION, MAX_BALANCE, MAX_BASS, MAX_CENTER_VOLUME,
+    MAX_REAR_VOLUME, MAX_TREBLE, MAX_VOLUME, SERVICE_STEALTHTECH,
 };
 use libstealthtech_protocol::{
     ActionValue, Command, DeviceState, Input, Packet, ProtocolError, Response, SoundMode,
@@ -181,8 +181,8 @@ fn level(action: &str, number: f64) -> Result<u8, ProtocolError> {
 
 /// The latest known version of a firmware component, for example `v1.71`.
 ///
-/// `component` is the protocol code of the component: 1 is the MCU, 2 is
-/// the DSP, and 3 is the EQ.
+/// `component` is the protocol code of the component: 1 is MCU, 2 is DSP,
+/// 3 is EQ, and 4 is BT (QCC3008).
 #[wasm_bindgen]
 pub fn firmware_latest(component: u8) -> Option<String> {
     latest_version(component).map(|version| version.to_string())
@@ -193,6 +193,7 @@ fn latest_version(component: u8) -> Option<FirmwareComponentVersion> {
         1 => Some(LATEST_MCU_VERSION),
         2 => Some(LATEST_DSP_VERSION),
         3 => Some(LATEST_EQ_VERSION),
+        4 => Some(LATEST_BT_VERSION),
         _ => None,
     }
 }
@@ -298,6 +299,11 @@ impl WasmDeviceState {
         self.inner.arm_type
     }
 
+    /// Get the raw system layout ID (0-14), if known.
+    pub fn layout(&self) -> Option<u8> {
+        self.inner.layout
+    }
+
     /// Get the current couch configuration shape as a display string, if known.
     pub fn config_shape(&self) -> Option<String> {
         self.inner.config_shape.map(|s| format!("{s}"))
@@ -320,7 +326,6 @@ impl WasmDeviceState {
             SoundMode::Music => "Music".to_string(),
             SoundMode::Tv => "Tv".to_string(),
             SoundMode::News => "News".to_string(),
-            SoundMode::Manual => "Manual".to_string(),
         })
     }
 
@@ -332,8 +337,8 @@ impl WasmDeviceState {
     /// Get the version that the device reported for a firmware component,
     /// for example `v1.71`.
     ///
-    /// `component` is the protocol code of the component: 1 is the MCU, 2
-    /// is the DSP, and 3 is the EQ.
+    /// `component` is the protocol code of the component: 1 is MCU, 2 is DSP,
+    /// 3 is EQ, and 4 is BT (QCC3008).
     pub fn firmware_current(&self, component: u8) -> Option<String> {
         self.component_version(component)
             .map(|version| version.to_string())
@@ -359,6 +364,7 @@ impl WasmDeviceState {
             1 => self.inner.mcu_version,
             2 => self.inner.dsp_version,
             3 => self.inner.eq_version,
+            4 => self.inner.bt_version,
             _ => None,
         }
     }
@@ -471,6 +477,29 @@ mod tests {
             .unwrap()
             .data();
         assert_eq!(data[2], 2); // UShape = 2
+    }
+
+    #[test]
+    fn encode_media_commands_and_reject_invalid_values() {
+        assert_eq!(
+            encode_action("play-pause", Level(0)).unwrap().data(),
+            [0xAA, 0x05, 0x00, 0x01, 0]
+        );
+        assert_eq!(
+            encode_action("play-pause", Level(1)).unwrap().data(),
+            [0xAA, 0x05, 0x00, 0x01, 1]
+        );
+        assert_eq!(
+            encode_action("skip", Level(2)).unwrap().data(),
+            [0xAA, 0x05, 0x01, 0x01, 2]
+        );
+        assert_eq!(
+            encode_action("skip", Level(3)).unwrap().data(),
+            [0xAA, 0x05, 0x01, 0x01, 3]
+        );
+        assert!(encode_action("skip", Level(0)).is_err());
+        assert!(encode_action("skip", Level(1)).is_err());
+        assert!(encode_action("mode", Name("manual")).is_err());
     }
 
     #[test]
@@ -635,7 +664,12 @@ mod tests {
     fn device_state_apply_layout() {
         let mut state = WasmDeviceState::new();
         state.apply_notification(&status(0x08, 2));
+        assert_eq!(state.layout(), Some(2));
         assert_eq!(state.config_shape(), Some("U-Shape".to_string()));
+
+        state.apply_notification(&status(0x08, 5));
+        assert_eq!(state.layout(), Some(5));
+        assert_eq!(state.config_shape(), None);
     }
 
     #[test]
@@ -645,6 +679,9 @@ mod tests {
         state.apply_notification(&[0xCC, 0x06, 0xAA, 0x01, 0x03, 0x01, 0x01, 70]);
         // DSP v1.68, which is the latest known version.
         state.apply_notification(&[0xCC, 0x06, 0xAA, 0x01, 0x03, 0x02, 0x01, 68]);
+        // BT v3.0, which is the latest known QCC3008 version.
+        let bt_text = state.apply_notification(&[0xCC, 0x06, 0xAA, 0x01, 0x03, 0x04, 0x03, 0x00]);
+        assert_eq!(bt_text, "Firmware BT: v3.0");
 
         assert_eq!(state.firmware_current(1), Some("v1.70".to_string()));
         assert_eq!(state.firmware_up_to_date(1), Some(false));
@@ -653,12 +690,15 @@ mod tests {
         // The device did not report the EQ version.
         assert_eq!(state.firmware_current(3), None);
         assert_eq!(state.firmware_up_to_date(3), None);
+        assert_eq!(state.firmware_current(4), Some("v3.0".to_string()));
+        assert_eq!(state.firmware_up_to_date(4), Some(true));
         assert_eq!(state.firmware_update_available(), Some(true));
 
         assert_eq!(firmware_latest(1), Some("v1.71".to_string()));
         assert_eq!(firmware_latest(2), Some("v1.68".to_string()));
         assert_eq!(firmware_latest(3), Some("v1.23".to_string()));
-        assert_eq!(firmware_latest(4), None);
+        assert_eq!(firmware_latest(4), Some("v3.0".to_string()));
+        assert_eq!(firmware_latest(5), None);
     }
 
     // --- Integration: encode, then a notification ---

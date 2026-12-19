@@ -94,7 +94,6 @@ pub enum BleSoundMode {
     Music,
     Tv,
     News,
-    Manual,
 }
 
 impl From<BleSoundMode> for libstealthtech_protocol::SoundMode {
@@ -104,7 +103,6 @@ impl From<BleSoundMode> for libstealthtech_protocol::SoundMode {
             BleSoundMode::Music => libstealthtech_protocol::SoundMode::Music,
             BleSoundMode::Tv => libstealthtech_protocol::SoundMode::Tv,
             BleSoundMode::News => libstealthtech_protocol::SoundMode::News,
-            BleSoundMode::Manual => libstealthtech_protocol::SoundMode::Manual,
         }
     }
 }
@@ -116,7 +114,6 @@ impl From<libstealthtech_protocol::SoundMode> for BleSoundMode {
             libstealthtech_protocol::SoundMode::Music => BleSoundMode::Music,
             libstealthtech_protocol::SoundMode::Tv => BleSoundMode::Tv,
             libstealthtech_protocol::SoundMode::News => BleSoundMode::News,
-            libstealthtech_protocol::SoundMode::Manual => BleSoundMode::Manual,
         }
     }
 }
@@ -321,6 +318,30 @@ impl StealthTechBleDevice {
     pub async fn set_balance(&self, balance: u8) -> Result<(), StealthTechError> {
         let inner = self.inner.clone();
         tokio::task::spawn(async move { inner.lock().await.set_balance(balance).await })
+            .await
+            .map_err(join_err)?
+            .map_err(StealthTechError::from)
+    }
+
+    pub async fn set_config_shape(&self, shape: BleConfigShape) -> Result<(), StealthTechError> {
+        let inner = self.inner.clone();
+        tokio::task::spawn(async move { inner.lock().await.set_config_shape(shape.into()).await })
+            .await
+            .map_err(join_err)?
+            .map_err(StealthTechError::from)
+    }
+
+    pub async fn set_play_pause(&self, value: u8) -> Result<(), StealthTechError> {
+        let inner = self.inner.clone();
+        tokio::task::spawn(async move { inner.lock().await.set_play_pause(value).await })
+            .await
+            .map_err(join_err)?
+            .map_err(StealthTechError::from)
+    }
+
+    pub async fn set_skip(&self, value: u8) -> Result<(), StealthTechError> {
+        let inner = self.inner.clone();
+        tokio::task::spawn(async move { inner.lock().await.set_skip(value).await })
             .await
             .map_err(join_err)?
             .map_err(StealthTechError::from)

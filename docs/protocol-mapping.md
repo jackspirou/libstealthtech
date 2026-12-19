@@ -32,7 +32,7 @@ All characteristics share this base UUID with the last 2 bytes varying.
 | 0006 | SystemLayout | Write | Configuration shape |
 | 0007 | Source | Write | Input source selection |
 | 0008 | Covering | Write | Fabric type for acoustic tuning |
-| 0009 | UserSetting | Write | User preferences |
+| 0009 | UserSetting | Write | Writable characteristic (`cmd 0x09` is a no-op in MCU V1.71; also accepts `cmd 0x0B` ArmType) |
 | 000a | OTA | Write | Over-the-air firmware update |
 
 Standard BLE services are also present: Generic Access (0x1800), Generic Attribute (0x1801),
@@ -69,14 +69,22 @@ Used for preset (cmd=0x03), source (cmd=0x07), device info requests (cmd=0x01).
 | Rear Volume | EqControl (0003) | A | 0x03 | 0x0A | level | 0-30 |
 | Mute | EqControl (0003) | A | 0x03 | 0x09 | 0/1 | bool |
 | Quiet Mode | EqControl (0003) | A | 0x03 | 0x04 | 0/1 | bool |
-| Preset | EqControl (0003) | B | 0x03 | — | see below | 5-9 |
+| Preset | EqControl (0003) | B | 0x03 | — | see below | 5-8 |
 | Balance | AudioPath (0004) | A | 0x04 | 0x00 | balance | 0-100 |
 | Power | AudioPath (0004) | A | 0x04 | 0x01 | 0/1 | bool |
+| Play/Pause | PlayerControl (0005) | A | 0x05 | 0x00 | 0=play, 1=pause | 0-1 |
+| Skip | PlayerControl (0005) | A | 0x05 | 0x01 | 2=prev, 3=next | 2-3 |
+| System Layout | SystemLayout (0006) | B | 0x06 | — | layout ID | 0-14 |
 | Source | Source (0007) | B | 0x07 | — | see below | 0-3 |
-| Play/Pause | PlayerControl (0005) | A | 0x05 | 0x00 | value | — |
-| Skip | PlayerControl (0005) | A | 0x05 | 0x01 | value | — |
+| Covering | Covering (0008) | B | 0x08 | — | covering ID | 0-5 |
+| Arm Type | UserSetting (0009) | B | 0x0B | — | arm type ID | 0-255 |
 | Get State | DeviceInfo (0002) | B | 0x01 | — | 0x01 | — |
 | Get Version | DeviceInfo (0002) | — | — | — | `AA 01 01 01` | — |
+| Get Subwoofer | DeviceInfo (0002) | B | 0x0C | — | 0x00 | — |
+
+The QCC3008 Bluetooth firmware exposes writable characteristics `0002` through
+`000A` with identical WriteWithoutResponse handlers and forwards writes to the
+MCU over UART. The MCU dispatches only on `cmd_id` (`0x00`–`0x0C`).
 
 ## Preset / Sound Mode Values
 
@@ -88,7 +96,11 @@ Write and read values differ:
 | Music | 8 | 1 |
 | TV | 5 | 2 |
 | News | 6 | 3 |
-| Manual | 9 | — (write-only) |
+
+MCU V1.71 has no `Manual` preset command. In the `EqControl` (`0x03`) handler,
+byte `0x09` is the Mute sub-command (Format A, 5 bytes). Sending a 4-byte
+`AA 03 09 00` packet causes the MCU to read two bytes past the packet from the
+UART ring buffer and pass that byte to Mute.
 
 ## Input Source Values
 
@@ -100,6 +112,38 @@ Same for read and write:
 | Bluetooth | 1 |
 | AUX | 2 |
 | Optical | 3 |
+
+## Player Control Values
+
+The center channel sends media commands to the audio source over AVRCP using
+UART AT commands to the QCC3008. The MCU runs these commands only when the
+active input is Bluetooth (`gSys.Source_State == 3`). The play/pause command is
+not a toggle, and writes get no notification in reply.
+
+| Command | Packet | `sub_cmd` | Value | MCU AT command |
+|---------|--------|-----------|-------|----------------|
+| Play | `AA 05 00 01 00` | `0x00` | 0 | `AT+PLAY` |
+| Pause | `AA 05 00 01 01` | `0x00` | 1 | `AT+PAUSE` |
+| Skip backward (previous) | `AA 05 01 01 02` | `0x01` | 2 | `AT+BWD` |
+| Skip forward (next) | `AA 05 01 01 03` | `0x01` | 3 | `AT+FWD` |
+
+Values `0` and `1` on `sub_cmd = 0x01` exit with no action. All four values are
+confirmed from disassembly of `mcu.bin` (V1.71, handlers `0x0ce0`, `0x06e0`,
+`0x07a4`), and Play/Pause were also observed as AVRCP commands in a macOS
+Bluetooth log (2026-12-18).
+
+## Other MCU V1.71 Findings
+
+- **SystemLayout (`0x06`)**: accepts 15 IDs (`0x00`–`0x0E`). Values `0`–`3`
+  map to the four named `ConfigShape` values; hardware units can report IDs
+  above `3` (for example `5` on an L-Shape unit).
+- **Covering (`0x08`)**: accepts 6 IDs (`0x00`–`0x05`), adds `1` internally,
+  and subtracts `1` on `acktype 0x0C` notifications.
+- **ArmType (`0x0B`)**: Format B (`AA 0B <value> 00`), adds `1` internally, and
+  subtracts `1` on `acktype 0x0D` notifications.
+- **UserSetting (`0x09`)**: no-op in MCU V1.71 (`0x0d5c`).
+- **Bluetooth pairing**: `AT+PAIR=180` is wired only to the remote key
+  `IN_KEY_PAIR`, not to any BLE `cmd_id`.
 
 ## Notification Protocol
 
@@ -133,13 +177,19 @@ The last 2 bytes are always the response code and value.
 
 Format: `CC 05/06 AA 01 03 <type> <major> <minor>`
 
-| Type | Component |
-|------|-----------|
-| 0x01 | MCU |
-| 0x02 | DSP |
-| 0x03 | EQ |
+In MCU V1.71 (`0x4d60`), `GetFirmwareVersion` (`AA 01 01 01`) emits four
+notifications spaced 50 ms apart:
 
-Example: `CC 06 AA 01 03 01 01 47` = MCU version 1.71.
+| Type | Component | Latest BLE value |
+|------|-----------|------------------|
+| 0x01 | MCU | v1.71 |
+| 0x02 | DSP | v1.68 |
+| 0x03 | EQ | v1.23 |
+| 0x04 | BT (QCC3008) | v3.0 (`qcc3008_sofa_3.0_20230918`, shipped in BT Update 3.0.1) |
+
+Examples:
+- `CC 06 AA 01 03 01 01 47` = MCU version `v1.71`
+- `CC 06 AA 01 03 04 03 00` = BT version `v3.0`
 
 ## Hardware Architecture
 
