@@ -181,8 +181,11 @@ impl fmt::Display for Input {
 /// MCU variable: `gSys.SystemMode`.
 ///
 /// **Important**: Write values and read values differ!
-/// - Write values (to device): Movies=7, Music=8, TV=5, News=6, Manual=9
+/// - Write values (to device): Movies=7, Music=8, TV=5, News=6
 /// - Read values (from notifications): Movies=0, Music=1, TV=2, News=3
+///
+/// Note: MCU V1.71 has no `Manual` preset. Byte `9` on `EqControl` (`0x03`) is
+/// the Mute sub-command (`0x09`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SoundMode {
     /// Optimized for movies with enhanced surround and bass.
@@ -193,8 +196,6 @@ pub enum SoundMode {
     Tv,
     /// Enhanced dialog clarity.
     News,
-    /// Manual EQ (user-defined bass/treble/balance). Write-only preset.
-    Manual,
 }
 
 impl SoundMode {
@@ -205,12 +206,10 @@ impl SoundMode {
             SoundMode::News => 6,
             SoundMode::Movies => 7,
             SoundMode::Music => 8,
-            SoundMode::Manual => 9,
         }
     }
 
     /// Decode from the **read** byte value (received in notifications).
-    /// Note: Manual mode (write value 9) has no known read value.
     pub fn from_read_byte(byte: u8) -> Result<Self, ProtocolError> {
         match byte {
             0 => Ok(SoundMode::Movies),
@@ -234,7 +233,6 @@ impl FromStr for SoundMode {
                 (SoundMode::Music, &["music"]),
                 (SoundMode::Tv, &["tv", "television"]),
                 (SoundMode::News, &["news", "dialog"]),
-                (SoundMode::Manual, &["manual"]),
             ],
         )
     }
@@ -247,7 +245,6 @@ impl fmt::Display for SoundMode {
             SoundMode::Music => write!(f, "Music"),
             SoundMode::Tv => write!(f, "TV"),
             SoundMode::News => write!(f, "News"),
-            SoundMode::Manual => write!(f, "Manual"),
         }
     }
 }
@@ -360,7 +357,7 @@ pub enum Command {
     SetInput(Input),
 
     // === Tuning ===
-    /// Set fabric covering type for acoustic tuning (byte ID).
+    /// Set fabric covering type for acoustic tuning (0-5).
     SetFabric(u8),
     /// Set configuration shape for surround calibration.
     SetConfigShape(ConfigShape),
@@ -368,9 +365,9 @@ pub enum Command {
     SetArmType(u8),
 
     // === Media (PlayerControl characteristic, 0005) ===
-    /// Play/pause Bluetooth media.
+    /// Play (0) or pause (1) Bluetooth media.
     SetPlayPause(u8),
-    /// Skip forward/backward Bluetooth media.
+    /// Skip backward (2) or forward (3) Bluetooth media.
     SetSkip(u8),
 
     // === System (DeviceInfo characteristic, 0002) ===
@@ -378,6 +375,8 @@ pub enum Command {
     GetState,
     /// Request firmware version info.
     GetFirmwareVersion,
+    /// Request subwoofer connection status (`acktype 0x0E`).
+    GetSubwoofer,
 }
 
 impl Command {
@@ -418,6 +417,23 @@ impl Command {
                 min: 0,
                 max: MAX_BALANCE as i32,
             }),
+            Command::SetFabric(v) if *v > MAX_COVERING => Err(ProtocolError::OutOfRange {
+                value: *v as i32,
+                min: 0,
+                max: MAX_COVERING as i32,
+            }),
+            Command::SetPlayPause(v) if *v > PLAY_PAUSE_PAUSE => Err(ProtocolError::OutOfRange {
+                value: *v as i32,
+                min: PLAY_PAUSE_PLAY as i32,
+                max: PLAY_PAUSE_PAUSE as i32,
+            }),
+            Command::SetSkip(v) if !(SKIP_BACKWARD..=SKIP_FORWARD).contains(v) => {
+                Err(ProtocolError::OutOfRange {
+                    value: *v as i32,
+                    min: SKIP_BACKWARD as i32,
+                    max: SKIP_FORWARD as i32,
+                })
+            }
             _ => Ok(()),
         }
     }
@@ -462,8 +478,8 @@ impl Command {
             // Covering characteristic
             Command::SetFabric(id) => (CHAR_COVERING, format_b(0x08, *id)),
 
-            // This command's exact encoding is not yet confirmed
-            Command::SetArmType(v) => (CHAR_EQ_CONTROL, format_a(0x03, 0x0D, *v)),
+            // ArmType (cmd_id=0x0B, Format B; confirmed in MCU V1.71 0x0834)
+            Command::SetArmType(v) => (CHAR_USER_SETTING, format_b(0x0B, *v)),
 
             // PlayerControl characteristic (0x05 cmd_id, Format A)
             Command::SetPlayPause(v) => (CHAR_PLAYER_CONTROL, format_a(0x05, 0x00, *v)),
@@ -477,6 +493,8 @@ impl Command {
                 CHAR_DEVICE_INFO,
                 Packet::four_bytes([0xAA, 0x01, 0x01, 0x01]),
             ),
+            // Subwoofer status query (cmd_id=0x0C, Format B; confirmed in MCU V1.71 0x2dda)
+            Command::GetSubwoofer => (CHAR_DEVICE_INFO, format_b(0x0C, 0x00)),
         };
 
         Ok((uuid, data))
@@ -549,7 +567,7 @@ pub enum Response {
     ArmType(u8),
     SubwooferConnected(bool),
     RearVolume(u8),
-    /// Firmware version: (type, major, minor). Type: 1=MCU, 2=DSP, 3=EQ.
+    /// Firmware version: (type, major, minor). Type: 1=MCU, 2=DSP, 3=EQ, 4=BT.
     FirmwareVersion {
         fw_type: u8,
         major: u8,
@@ -596,6 +614,7 @@ impl fmt::Display for Response {
                     1 => "MCU",
                     2 => "DSP",
                     3 => "EQ",
+                    4 => "BT",
                     _ => "Unknown",
                 };
                 write!(f, "Firmware {}: v{}.{}", name, major, minor)
@@ -845,10 +864,56 @@ mod tests {
     }
 
     #[test]
+    fn encode_get_subwoofer() {
+        let (uuid, data) = Command::GetSubwoofer.encode().unwrap();
+        assert_eq!(uuid, CHAR_DEVICE_INFO);
+        assert_eq!(data, vec![0xAA, 0x0C, 0x00, 0x00]);
+    }
+
+    #[test]
     fn encode_play_pause() {
+        let (uuid, data) = Command::SetPlayPause(0).encode().unwrap();
+        assert_eq!(uuid, CHAR_PLAYER_CONTROL);
+        assert_eq!(data, vec![0xAA, 0x05, 0x00, 0x01, 0]);
+
         let (uuid, data) = Command::SetPlayPause(1).encode().unwrap();
         assert_eq!(uuid, CHAR_PLAYER_CONTROL);
         assert_eq!(data, vec![0xAA, 0x05, 0x00, 0x01, 1]);
+
+        assert!(Command::SetPlayPause(2).validate().is_err());
+    }
+
+    #[test]
+    fn encode_skip_and_validate_range() {
+        let (uuid, data) = Command::SetSkip(2).encode().unwrap();
+        assert_eq!(uuid, CHAR_PLAYER_CONTROL);
+        assert_eq!(data, vec![0xAA, 0x05, 0x01, 0x01, 2]);
+
+        let (uuid, data) = Command::SetSkip(3).encode().unwrap();
+        assert_eq!(uuid, CHAR_PLAYER_CONTROL);
+        assert_eq!(data, vec![0xAA, 0x05, 0x01, 0x01, 3]);
+
+        assert!(Command::SetSkip(0).validate().is_err());
+        assert!(Command::SetSkip(1).validate().is_err());
+        assert!(Command::SetSkip(4).validate().is_err());
+    }
+
+    #[test]
+    fn encode_set_arm_type_uses_cmd_0x0b() {
+        let (uuid, data) = Command::SetArmType(1).encode().unwrap();
+        assert_eq!(uuid, CHAR_USER_SETTING);
+        assert_eq!(data, vec![0xAA, 0x0B, 1, 0x00]);
+    }
+
+    #[test]
+    fn validate_fabric_too_high() {
+        assert!(Command::SetFabric(5).validate().is_ok());
+        assert!(Command::SetFabric(6).validate().is_err());
+    }
+
+    #[test]
+    fn manual_is_not_a_valid_sound_mode() {
+        assert!("manual".parse::<SoundMode>().is_err());
     }
 
     // --- Validation tests ---
@@ -1052,14 +1117,29 @@ mod tests {
     fn decode_firmware_version() {
         // CC 06 AA 01 03 01 01 47 = MCU version 1.71
         let data = vec![0xCC, 0x06, 0xAA, 0x01, 0x03, 0x01, 0x01, 0x47];
+        let decoded = Response::decode(CHAR_UPSTREAM, &data);
         assert_eq!(
-            Response::decode(CHAR_UPSTREAM, &data),
+            decoded,
             Response::FirmwareVersion {
                 fw_type: 0x01,
                 major: 0x01,
                 minor: 0x47,
             }
         );
+        assert_eq!(decoded.to_string(), "Firmware MCU: v1.71");
+
+        // CC 06 AA 01 03 04 03 00 = BT version 3.0
+        let bt_data = vec![0xCC, 0x06, 0xAA, 0x01, 0x03, 0x04, 0x03, 0x00];
+        let bt_decoded = Response::decode(CHAR_UPSTREAM, &bt_data);
+        assert_eq!(
+            bt_decoded,
+            Response::FirmwareVersion {
+                fw_type: 0x04,
+                major: 0x03,
+                minor: 0x00,
+            }
+        );
+        assert_eq!(bt_decoded.to_string(), "Firmware BT: v3.0");
     }
 
     #[test]
@@ -1234,7 +1314,6 @@ mod tests {
             ("television", SoundMode::Tv),
             ("news", SoundMode::News),
             ("dialog", SoundMode::News),
-            ("Manual", SoundMode::Manual),
         ] {
             assert_eq!(name.parse::<SoundMode>().ok(), Some(mode), "mode {name}");
         }
@@ -1287,7 +1366,7 @@ mod tests {
                 Command::SetConfigShape(ConfigShape::UShape),
             ),
             ("play-pause", Level(1), Command::SetPlayPause(1)),
-            ("skip", Level(0), Command::SetSkip(0)),
+            ("skip", Level(3), Command::SetSkip(3)),
         ];
         for (action, value, expected) in rows {
             assert_eq!(

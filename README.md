@@ -145,7 +145,7 @@ requests. To send nothing, use `--no-analytics` or set `DO_NOT_TRACK=1`.
 | Volume / Input / Mode Control | **Working** -- volume, bass, treble, input, sound mode, mute |
 | EQ / Balance / Power | **Working** -- center, rear, balance, quiet mode, power on/off |
 | Notification Decoding | **Working** -- all 15 response codes parsed from UpStream |
-| Firmware Version Query | **Working** -- MCU, DSP, EQ version retrieval |
+| Firmware Version Query | **Working** -- MCU, DSP, EQ, and BT version retrieval |
 | Web Remote ([stealthtech.app](https://stealthtech.app)) | **Live** -- Web Bluetooth UI with full device control |
 | Documentation Site | **Live** -- hosted at [stealthtech.app/docs/](https://stealthtech.app/docs/) |
 

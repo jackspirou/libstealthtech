@@ -286,14 +286,15 @@
       return;
     }
 
-    var mode = profile.soundMode || "manual";
+    // Legacy profiles may store "manual", which has no MCU command; skip it.
+    var mode = profile.soundMode && profile.soundMode !== "manual" ? profile.soundMode : null;
 
     function stale() { return gen !== _profileGeneration; }
 
     // The commands of the profile, in the order of the writes
     var actions = [];
     if (profile.input) actions.push(["input", profile.input]);
-    actions.push(["mode", mode]);
+    if (mode) actions.push(["mode", mode]);
     if (profile.volume != null) actions.push(["volume", profile.volume]);
     actions.push(
       ["bass", profile.bass],

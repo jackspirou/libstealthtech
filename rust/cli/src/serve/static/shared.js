@@ -79,10 +79,14 @@
   var inputButtons = $$("[data-input]");
   var modeButtons = $$(".btn-option[data-mode]");
   var shapeButtons = $$("[data-shape]");
+  // Play/Pause (0=play, 1=pause) and Skip (2=previous, 3=next) come from MCU
+  // V1.71 firmware. No report gives the play state, so Play and Pause are
+  // separate buttons.
   var mediaButtons = [
-    { el: $("#play-pause-btn"), action: "play-pause", value: 1, label: "Play/Pause" },
-    { el: $("#skip-fwd-btn"), action: "skip", value: 0, label: "Skip forward" },
-    { el: $("#skip-back-btn"), action: "skip", value: 1, label: "Skip back" },
+    { el: $("#play-btn"), action: "play-pause", value: 0, label: "Play" },
+    { el: $("#pause-btn"), action: "play-pause", value: 1, label: "Pause" },
+    { el: $("#skip-fwd-btn"), action: "skip", value: 3, label: "Skip forward" },
+    { el: $("#skip-back-btn"), action: "skip", value: 2, label: "Skip back" },
   ];
 
   // The saved device row and the "or" divider of each transport
@@ -104,6 +108,14 @@
     });
   }
 
+  // Show each button of an input as selected. With null, no button is
+  // selected. The Bluetooth input has a second button in the music guide.
+  function selectInput(input) {
+    inputButtons.forEach(function (btn) {
+      btn.classList.toggle("active", btn.dataset.input === input);
+    });
+  }
+
   // ---------- Percentage display helper ----------
 
   function toPercent(value, max) {
@@ -111,10 +123,17 @@
     return Math.round((value / max) * 100) + "%";
   }
 
+  function updateSliderDisplay(slider, value) {
+    var pct = toPercent(value, parseInt(slider.el.max, 10));
+    slider.val.textContent = pct;
+    slider.el.setAttribute("aria-valuetext", pct);
+  }
+
   function setSlider(key, value) {
     if (sliders[key]._dragging || sliders[key]._pending) return;
     sliders[key].el.value = value;
-    sliders[key].val.textContent = toPercent(value, parseInt(sliders[key].el.max, 10));
+    sliders[key]._committed = value;
+    updateSliderDisplay(sliders[key], value);
   }
 
   // Sliders
@@ -494,7 +513,6 @@
     Movies: "Movies",
     Music: "Music",
     News: "News",
-    Manual: "Manual",
     // Already-normalized values pass through
     Tv: "Tv",
   };
@@ -587,9 +605,14 @@
       if (srvConnectingIndicator) srvConnectingIndicator.style.display = "none";
       if (srvConnectionControls) srvConnectionControls.style.display = "";
 
-      // Clear firmware text and hide update banner
+      // Clear firmware text, hide update banner, and reset subwoofer status
       if (connFwText) connFwText.textContent = "";
       if (fwBanner) fwBanner.style.display = "none";
+      if (subRow) subRow.style.display = "none";
+      if (subStatus) {
+        subStatus.textContent = "";
+        subStatus.className = "status-badge";
+      }
     }
   }
 
@@ -738,13 +761,14 @@
     if (fw.mcu && fw.mcu.current) parts.push("MCU " + fw.mcu.current);
     if (fw.dsp && fw.dsp.current) parts.push("DSP " + fw.dsp.current);
     if (fw.eq && fw.eq.current) parts.push("EQ " + fw.eq.current);
+    if (fw.bt && fw.bt.current) parts.push("BT " + fw.bt.current);
     return parts.join(" / ");
   }
 
   function updateFirmwareDisplay(fw) {
-    // fw shape: { mcu: {current, latest, up_to_date}, dsp: ..., eq: ..., update_available }
-    var components = ["mcu", "dsp", "eq"];
-    var labels = { mcu: "MCU", dsp: "DSP", eq: "EQ" };
+    // fw shape: { mcu: {current, latest, up_to_date}, dsp: ..., eq: ..., bt: ..., update_available }
+    var components = ["mcu", "dsp", "eq", "bt"];
+    var labels = { mcu: "MCU", dsp: "DSP", eq: "EQ", bt: "BT" };
 
     var fwStr = buildFirmwareString(fw);
     if (fwStr && connFwText) {
@@ -791,7 +815,7 @@
 
     // Immediate visual feedback (percentage)
     slider.el.addEventListener("input", function () {
-      slider.val.textContent = toPercent(parseInt(slider.el.value, 10), parseInt(slider.el.max, 10));
+      updateSliderDisplay(slider, parseInt(slider.el.value, 10));
     });
 
     // Send only when the user releases the slider
@@ -800,7 +824,7 @@
       if (!devicePoweredOn) {
         if (slider._committed != null) {
           slider.el.value = slider._committed;
-          slider.val.textContent = toPercent(slider._committed, parseInt(slider.el.max, 10));
+          updateSliderDisplay(slider, slider._committed);
         }
         return;
       }
@@ -825,7 +849,7 @@
           slider._pending = false;
           if (prev != null) {
             slider.el.value = prev;
-            slider.val.textContent = toPercent(prev, parseInt(slider.el.max, 10));
+            updateSliderDisplay(slider, prev);
           }
           showError("Failed to set " + key + ": " + e.message);
         });
@@ -885,9 +909,10 @@
       if (!devicePoweredOn) return;
       var input = btn.dataset.input;
       var prevActive = activeButton(inputButtons);
+      var prevInput = prevActive ? prevActive.dataset.input : null;
 
       // Optimistic update
-      selectButton(inputButtons, btn);
+      selectInput(input);
 
       var t = getActiveTransport();
       if (!t || !t.send) return;
@@ -900,7 +925,7 @@
           trackEvent("input_select", { input: input });
         })
         .catch(function (e) {
-          selectButton(inputButtons, prevActive);
+          selectInput(prevInput);
           showError("Failed to set input: " + e.message);
         });
     });
@@ -912,12 +937,13 @@
     btn.addEventListener("click", function () {
       showQueuedValues();
       if (!devicePoweredOn) return;
-      var wasActive = btn.classList.contains("active");
-      var mode = wasActive ? "manual" : btn.dataset.mode;
+      // The firmware has no "manual" preset; clicking the active mode is a no-op.
+      if (btn.classList.contains("active")) return;
+      var mode = btn.dataset.mode;
       var prevActive = activeButton(modeButtons);
 
       // Optimistic update
-      selectButton(modeButtons, wasActive ? null : btn);
+      selectButton(modeButtons, btn);
 
       var t = getActiveTransport();
       if (!t || !t.send) return;
@@ -1071,7 +1097,7 @@
     var activeInputBtn = activeButton(inputButtons);
     return {
       volume: parseInt(sliders.volume.el.value, 10),
-      soundMode: activeModeBtn ? activeModeBtn.dataset.mode : "manual",
+      soundMode: activeModeBtn ? activeModeBtn.dataset.mode : null,
       input: activeInputBtn ? activeInputBtn.dataset.input : null,
       bass: parseInt(sliders.bass.el.value, 10),
       treble: parseInt(sliders.treble.el.value, 10),
@@ -1083,7 +1109,7 @@
 
   // Shows the values of a profile on the controls
   function showProfileValues(profile) {
-    var mode = profile.soundMode || "manual";
+    var mode = profile.soundMode && profile.soundMode !== "manual" ? profile.soundMode : null;
 
     if (profile.volume != null) setSlider("volume", profile.volume);
     setSlider("bass", profile.bass);
@@ -1092,15 +1118,13 @@
     setSlider("center-volume", profile.centerVolume);
     setSlider("rear-volume", profile.rearVolume);
 
-    modeButtons.forEach(function (b) {
-      b.classList.toggle("active", b.dataset.mode === mode);
-    });
-
-    if (profile.input) {
-      inputButtons.forEach(function (b) {
-        b.classList.toggle("active", b.dataset.input === profile.input);
+    if (mode) {
+      modeButtons.forEach(function (b) {
+        b.classList.toggle("active", b.dataset.mode === mode);
       });
     }
+
+    if (profile.input) selectInput(profile.input);
   }
 
   // ---------- Dialogs ----------

@@ -30,14 +30,14 @@
 //! | Char | UUID Suffix | Purpose | Commands |
 //! |------|-------------|---------|----------|
 //! | UpStream | 0001 | Notifications FROM device | Subscribe for state changes |
-//! | DeviceInfo | 0002 | State/version requests | GetState, GetFirmwareVersion |
+//! | DeviceInfo | 0002 | State/version requests | GetState, GetFirmwareVersion, GetSubwoofer |
 //! | EqControl | 0003 | Audio EQ + presets | Volume, Bass, Treble, Center, Rear, Mute, Quiet, Preset |
 //! | AudioPath | 0004 | Audio routing | Balance, Power |
 //! | PlayerControl | 0005 | BT media control | Play/Pause, Skip |
 //! | SystemLayout | 0006 | Physical config | Configuration shape |
 //! | Source | 0007 | Input selection | HDMI, Optical, BT, AUX |
 //! | Covering | 0008 | Acoustic tuning | Fabric type |
-//! | UserSetting | 0009 | User preferences | (details TBD) |
+//! | UserSetting | 0009 | User preferences | ArmType (`cmd 0x0B`); `cmd 0x09` is a no-op in MCU V1.71 |
 //! | OTA | 000a | Firmware update | (DFU protocol) |
 
 use uuid::Uuid;
@@ -89,6 +89,24 @@ pub const MAX_REAR_VOLUME: u8 = 30;
 
 /// Maximum balance value (50 = center).
 pub const MAX_BALANCE: u8 = 100;
+
+/// Maximum fabric covering ID (0-5, confirmed in MCU V1.71).
+pub const MAX_COVERING: u8 = 5;
+
+/// Maximum system layout ID (0-14, confirmed in MCU V1.71).
+pub const MAX_LAYOUT: u8 = 14;
+
+/// Play/Pause value that sends `AT+PLAY` over Bluetooth AVRCP.
+pub const PLAY_PAUSE_PLAY: u8 = 0;
+
+/// Play/Pause value that sends `AT+PAUSE` over Bluetooth AVRCP.
+pub const PLAY_PAUSE_PAUSE: u8 = 1;
+
+/// Skip value that sends `AT+BWD` (previous track) over Bluetooth AVRCP.
+pub const SKIP_BACKWARD: u8 = 2;
+
+/// Skip value that sends `AT+FWD` (next track) over Bluetooth AVRCP.
+pub const SKIP_FORWARD: u8 = 3;
 
 // ============================================================================
 // Helper: build a StealthTech UUID from the last 2 bytes
@@ -162,13 +180,14 @@ pub const SERVICE_STEALTHTECH: Uuid = stealthtech_uuid(0x0000);
 /// The last 2 bytes are always the response code and value.
 ///
 /// Version responses have the format: `CC 05/06 AA 01 03 <type> <major> <minor>`
-/// where type: 0x01=MCU, 0x02=DSP, 0x03=EQ.
+/// where type: 0x01=MCU, 0x02=DSP, 0x03=EQ, 0x04=BT (QCC3008).
 pub const CHAR_UPSTREAM: Uuid = stealthtech_uuid(0x0001);
 
-/// **DeviceInfo** — request device state dump or firmware version.
+/// **DeviceInfo** — request device state dump, firmware version, or subwoofer status.
 ///
 /// Write `AA 01 01 00` (Format B) to request full state dump.
 /// Write `AA 01 01 01` to request firmware version info.
+/// Write `AA 0C 00 00` (Format B) to request subwoofer status (`acktype 0x0E`).
 /// Responses arrive on [`CHAR_UPSTREAM`].
 pub const CHAR_DEVICE_INFO: Uuid = stealthtech_uuid(0x0002);
 
@@ -182,7 +201,7 @@ pub const CHAR_DEVICE_INFO: Uuid = stealthtech_uuid(0x0002);
 /// - Rear vol: Format A, cmd=0x03, sub=0x0A, value 0-30
 /// - Mute: Format A, cmd=0x03, sub=0x09, value 0/1
 /// - Quiet mode: Format A, cmd=0x03, sub=0x04, value 0/1
-/// - Preset: Format B, cmd=0x03, value 5-9
+/// - Preset: Format B, cmd=0x03, value 5-8 (TV=5, News=6, Movies=7, Music=8)
 pub const CHAR_EQ_CONTROL: Uuid = stealthtech_uuid(0x0003);
 
 /// **AudioPath** — balance and power control.
@@ -193,12 +212,15 @@ pub const CHAR_AUDIO_PATH: Uuid = stealthtech_uuid(0x0004);
 
 /// **PlayerControl** — Bluetooth media playback control.
 ///
-/// - Play/Pause: Format A, cmd=0x05, sub=0x00, value
-/// - Skip fwd/back: Format A, cmd=0x05, sub=0x01, value
+/// Confirmed from MCU V1.71 firmware disassembly (`0x0ce0`, `0x06e0`, `0x07a4`).
+/// Commands execute only when the active input is Bluetooth:
+/// - Play/Pause: Format A, cmd=0x05, sub=0x00, value 0 = play (`AT+PLAY`), 1 = pause (`AT+PAUSE`)
+/// - Skip: Format A, cmd=0x05, sub=0x01, value 2 = previous (`AT+BWD`), 3 = next (`AT+FWD`)
 pub const CHAR_PLAYER_CONTROL: Uuid = stealthtech_uuid(0x0005);
 
 /// **SystemLayout** — physical configuration shape for surround calibration.
 ///
+/// Format B, cmd=0x06, value 0-14 (confirmed in MCU V1.71 `0x0df0`).
 /// MCU variable: `AppDate.SystemLayoutVal`.
 pub const CHAR_SYSTEM_LAYOUT: Uuid = stealthtech_uuid(0x0006);
 
@@ -210,10 +232,14 @@ pub const CHAR_SOURCE: Uuid = stealthtech_uuid(0x0007);
 
 /// **Covering** — fabric type for acoustic tuning.
 ///
-/// MCU variable: `AppDate.CovingVal` (single byte ID).
+/// Format B, cmd=0x08, value 0-5 (confirmed in MCU V1.71 `0x0924`).
+/// MCU variable: `AppDate.CovingVal`.
 pub const CHAR_COVERING: Uuid = stealthtech_uuid(0x0008);
 
-/// **UserSetting** — user preferences.
+/// **UserSetting** — writable characteristic also used for `cmd_id = 0x0B` (ArmType).
+///
+/// `cmd_id = 0x09` is a no-op in MCU V1.71 (`0x0d5c`).
+/// `cmd_id = 0x0B` (Format B) sets `AppDate.ArmType` (`0x0834`).
 pub const CHAR_USER_SETTING: Uuid = stealthtech_uuid(0x0009);
 
 /// **OTA** — over-the-air firmware update.
@@ -251,8 +277,9 @@ pub mod response_code {
 
 /// A firmware component version (major, minor).
 ///
-/// The device reports three components: MCU (fw_type=1), DSP (fw_type=2),
-/// and EQ (fw_type=3). Each has an independent major.minor version number.
+/// The device reports four components: MCU (fw_type=1), DSP (fw_type=2),
+/// EQ (fw_type=3), and BT / QCC3008 (fw_type=4). Each has an independent
+/// major.minor version number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FirmwareComponentVersion {
     pub major: u8,
@@ -276,14 +303,15 @@ impl std::fmt::Display for FirmwareComponentVersion {
     }
 }
 
-/// Latest known firmware component versions (from V-1.71 package).
+/// Latest known firmware component versions (from V-1.71 and BT Update 3.0.1).
 ///
 /// MCU reports v1.71 via BLE (the "package version"), DSP reports v1.68,
-/// EQ reports v1.23. These values come from the BLE `GetFirmwareVersion`
-/// response, not from `LS_config.txt` (which shows different MCU numbering).
+/// EQ reports v1.23, and BT reports v3.0 (from `qcc3008_sofa_3.0_20230918`,
+/// which is the QCC3008 image inside Lovesac's BT Update 3.0.1 app).
 pub const LATEST_MCU_VERSION: FirmwareComponentVersion = FirmwareComponentVersion::new(1, 71);
 pub const LATEST_DSP_VERSION: FirmwareComponentVersion = FirmwareComponentVersion::new(1, 68);
 pub const LATEST_EQ_VERSION: FirmwareComponentVersion = FirmwareComponentVersion::new(1, 23);
+pub const LATEST_BT_VERSION: FirmwareComponentVersion = FirmwareComponentVersion::new(3, 0);
 
 // ============================================================================
 // Known model numbers

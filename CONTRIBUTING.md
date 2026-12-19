@@ -102,8 +102,7 @@ Once we have enough traffic captures, we need to:
 4. Identify notification patterns (what does the device send back?)
 
 Add your findings to `rust/protocol/src/characteristics.rs` with documentation of
-how the mapping was discovered, and update `docs/protocol-mapping.md` with a new entry in
-the Confirmed Findings Log.
+how the mapping was discovered, and update `docs/protocol-mapping.md`.
 
 ## Code Contributions
 

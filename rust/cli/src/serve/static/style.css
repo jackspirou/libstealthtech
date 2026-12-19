@@ -559,9 +559,9 @@ main {
   font-size: 0.8rem;
   color: var(--text-secondary);
   font-family: "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .connection-controls {
@@ -1122,8 +1122,76 @@ main {
 .media-controls .btn-option {
   flex: 0 0 auto;
   min-width: 60px;
-  font-size: 1.4rem;
   padding: 12px 20px;
+}
+
+.media-controls .btn-option svg.btn-icon {
+  width: 20px;
+  height: 20px;
+}
+
+/* ---------- Music Guide ---------- */
+.guide-lead {
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+  margin-bottom: 16px;
+}
+
+.guide-steps {
+  list-style: none;
+  counter-reset: guide-step;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 0.9rem;
+}
+
+.guide-steps li {
+  counter-increment: guide-step;
+  position: relative;
+  padding-left: 36px;
+}
+
+.guide-steps li::before {
+  content: counter(guide-step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.guide-steps strong {
+  display: block;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.guide-steps p {
+  color: var(--text-secondary);
+}
+
+.guide-steps .button-group {
+  margin: 8px 0;
+}
+
+.guide-steps .btn-option {
+  flex: 0 0 auto;
+}
+
+.guide-note {
+  margin-top: 16px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
 }
 
 /* ---------- Sliders ---------- */
@@ -1161,6 +1229,7 @@ input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
   flex: 1;
+  min-width: 0;
   height: 6px;
   background: var(--slider-track);
   border-radius: 3px;
@@ -1553,14 +1622,59 @@ input[type="range"]::-moz-range-track {
 }
 
 @media (max-width: 400px) {
+  header {
+    padding: 10px 12px;
+  }
+
+  header h1 {
+    font-size: 1.05rem;
+  }
+
+  .header-right {
+    gap: 8px;
+  }
+
+  .header-icon-btn,
+  .github-link,
+  .kofi-link {
+    width: 32px;
+    height: 32px;
+  }
+
+  .header-icon-btn {
+    font-size: 1.5rem;
+  }
+
+  .docs-link {
+    padding: 6px 8px;
+    font-size: 0.78rem;
+  }
+
   .status-text {
     display: none;
+  }
+
+  .slider-row {
+    gap: 8px;
   }
 }
 
 @media (max-width: 360px) {
   .button-group {
     flex-direction: column;
+  }
+
+  /* The four media buttons have icons only, so they share one row */
+  .media-controls {
+    flex-direction: row;
+    flex-wrap: nowrap;
+  }
+
+  .media-controls .btn-option {
+    flex: 1 1 0;
+    min-width: 0;
+    padding-left: 0;
+    padding-right: 0;
   }
 
   .btn-option {

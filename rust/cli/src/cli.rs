@@ -3,14 +3,20 @@
 mod serve;
 mod sniff;
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
+use futures::StreamExt;
 use tracing_subscriber::EnvFilter;
 
+use libstealthtech_core::DeviceState;
 use libstealthtech_core::ble::scanner::{SCAN_WINDOW, SEARCH_LIMIT, Scanner};
 use libstealthtech_core::device::StealthTechDevice;
+use libstealthtech_core::protocol::characteristics::{
+    PLAY_PAUSE_PAUSE, PLAY_PAUSE_PLAY, SKIP_BACKWARD, SKIP_FORWARD,
+};
 use libstealthtech_core::protocol::commands::*;
 
 #[derive(Parser)]
@@ -81,6 +87,36 @@ enum Commands {
     Treble {
         #[arg(value_parser = clap::value_parser!(u8).range(0..=20))]
         level: u8,
+    },
+
+    /// Set center channel volume (0-30).
+    CenterVolume {
+        #[arg(value_parser = clap::value_parser!(u8).range(0..=30))]
+        level: u8,
+    },
+
+    /// Set rear channel volume (0-30).
+    RearVolume {
+        #[arg(value_parser = clap::value_parser!(u8).range(0..=30))]
+        level: u8,
+    },
+
+    /// Set L/R speaker balance (0-100, 50=center).
+    Balance {
+        #[arg(value_parser = clap::value_parser!(u8).range(0..=100))]
+        level: u8,
+    },
+
+    /// Set couch configuration shape.
+    Shape {
+        #[arg(value_enum)]
+        shape: ShapeArg,
+    },
+
+    /// Control Bluetooth audio playback (play, pause, next, prev).
+    Media {
+        #[arg(value_enum)]
+        action: MediaArg,
     },
 
     /// Toggle Quiet Couch Mode.
@@ -167,7 +203,6 @@ enum ModeArg {
     Music,
     Tv,
     News,
-    Manual,
 }
 
 impl From<ModeArg> for SoundMode {
@@ -177,9 +212,37 @@ impl From<ModeArg> for SoundMode {
             ModeArg::Music => SoundMode::Music,
             ModeArg::Tv => SoundMode::Tv,
             ModeArg::News => SoundMode::News,
-            ModeArg::Manual => SoundMode::Manual,
         }
     }
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+enum ShapeArg {
+    Straight,
+    #[value(name = "l-shape", alias = "lshape")]
+    LShape,
+    #[value(name = "u-shape", alias = "ushape")]
+    UShape,
+    Pit,
+}
+
+impl From<ShapeArg> for ConfigShape {
+    fn from(a: ShapeArg) -> Self {
+        match a {
+            ShapeArg::Straight => ConfigShape::Straight,
+            ShapeArg::LShape => ConfigShape::LShape,
+            ShapeArg::UShape => ConfigShape::UShape,
+            ShapeArg::Pit => ConfigShape::Pit,
+        }
+    }
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+enum MediaArg {
+    Play,
+    Pause,
+    Next,
+    Prev,
 }
 
 #[tokio::main]
@@ -225,25 +288,14 @@ async fn main() -> anyhow::Result<()> {
 
         Commands::Info => {
             let mut device = find_and_connect(&cli).await?;
-            let profile = device.discover_gatt().await?;
-
-            println!("StealthTech Device Information:");
-            println!("  Name:    {}", device.name().unwrap_or("Unknown"));
-            println!("  Address: {}", device.address());
-
-            for service in &profile.services {
-                for char in &service.characteristics {
-                    if let Some(ref desc) = char.description {
-                        if let Some(ref val) = char.value_utf8 {
-                            println!("  {}: {}", desc, val);
-                        } else if let Some(ref val) = char.value_hex {
-                            println!("  {} (hex): {}", desc, val);
-                        }
-                    }
-                }
-            }
-
-            device.disconnect().await?;
+            let result = query_device_info(&mut device).await;
+            let disconnect_result = device.disconnect().await;
+            let state = result?;
+            disconnect_result?;
+            print!(
+                "{}",
+                format_device_info(device.name(), device.address(), &state)
+            );
         }
 
         Commands::Volume { level } => {
@@ -287,6 +339,59 @@ async fn main() -> anyhow::Result<()> {
             let mut device = find_and_connect(&cli).await?;
             device.set_treble(level).await?;
             println!("Treble set to {}/20", level);
+            device.disconnect().await?;
+        }
+
+        Commands::CenterVolume { level } => {
+            let mut device = find_and_connect(&cli).await?;
+            device.set_center_volume(level).await?;
+            println!("Center volume set to {}/30", level);
+            device.disconnect().await?;
+        }
+
+        Commands::RearVolume { level } => {
+            let mut device = find_and_connect(&cli).await?;
+            device.set_rear_channel_volume(level).await?;
+            println!("Rear volume set to {}/30", level);
+            device.disconnect().await?;
+        }
+
+        Commands::Balance { level } => {
+            let mut device = find_and_connect(&cli).await?;
+            device.set_balance(level).await?;
+            println!("Balance set to {}/100", level);
+            device.disconnect().await?;
+        }
+
+        Commands::Shape { shape } => {
+            let config_shape: ConfigShape = shape.into();
+            let mut device = find_and_connect(&cli).await?;
+            device.set_config_shape(config_shape).await?;
+            println!("Couch shape set to {}", config_shape);
+            device.disconnect().await?;
+        }
+
+        Commands::Media { action } => {
+            let mut device = find_and_connect(&cli).await?;
+            let label = match action {
+                MediaArg::Play => {
+                    device.set_play_pause(PLAY_PAUSE_PLAY).await?;
+                    "Play"
+                }
+                MediaArg::Pause => {
+                    device.set_play_pause(PLAY_PAUSE_PAUSE).await?;
+                    "Pause"
+                }
+                MediaArg::Prev => {
+                    device.set_skip(SKIP_BACKWARD).await?;
+                    "Previous track"
+                }
+                MediaArg::Next => {
+                    device.set_skip(SKIP_FORWARD).await?;
+                    "Next track"
+                }
+            };
+            println!("Media command sent: {label}");
             device.disconnect().await?;
         }
 
@@ -385,6 +490,101 @@ async fn find_and_connect(cli: &Cli) -> anyhow::Result<StealthTechDevice> {
     StealthTechDevice::connect(device).await
 }
 
+async fn query_device_info(device: &mut StealthTechDevice) -> anyhow::Result<DeviceState> {
+    let mut state = DeviceState::default();
+    let mut stream = device.start_notifications().await?;
+
+    device.request_state().await?;
+    let state_deadline = tokio::time::Instant::now() + Duration::from_millis(1200);
+    while !state_burst_complete(&state)
+        && let Ok(Some(notification)) = tokio::time::timeout_at(state_deadline, stream.next()).await
+    {
+        let response = Response::decode(notification.uuid, &notification.value);
+        state.apply_response(&response);
+    }
+
+    device.request_firmware_version().await?;
+    let fw_deadline = tokio::time::Instant::now() + Duration::from_millis(1200);
+    while !firmware_burst_complete(&state)
+        && let Ok(Some(notification)) = tokio::time::timeout_at(fw_deadline, stream.next()).await
+    {
+        let response = Response::decode(notification.uuid, &notification.value);
+        state.apply_response(&response);
+    }
+
+    if !has_live_info(&state) {
+        anyhow::bail!("No state or firmware responses received from device");
+    }
+
+    Ok(state)
+}
+
+fn has_live_info(state: &DeviceState) -> bool {
+    state.power.is_some() || state.subwoofer_connected.is_some() || state.firmware_version.is_some()
+}
+
+fn state_burst_complete(state: &DeviceState) -> bool {
+    if state.power.is_none() || state.subwoofer_connected.is_none() {
+        return false;
+    }
+    if state.power == Some(false) {
+        return true;
+    }
+    state.volume.is_some()
+        && state.input.is_some()
+        && state.sound_mode.is_some()
+        && state.rear_channel_volume.is_some()
+}
+
+fn firmware_burst_complete(state: &DeviceState) -> bool {
+    state.mcu_version.is_some()
+        && state.dsp_version.is_some()
+        && state.eq_version.is_some()
+        && state.bt_version.is_some()
+}
+
+fn format_device_info(name: Option<&str>, address: &str, state: &DeviceState) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "StealthTech Device Information:");
+    let _ = writeln!(out, "  Name:      {}", name.unwrap_or("Unknown"));
+    let _ = writeln!(out, "  Address:   {}", address);
+    if let Some(ref fw) = state.firmware_version {
+        let suffix = if state.firmware_update_available() == Some(true) {
+            " (update available)"
+        } else {
+            ""
+        };
+        let _ = writeln!(out, "  Firmware:  {}{}", fw, suffix);
+    }
+    if let Some(on) = state.power {
+        let _ = writeln!(out, "  Power:     {}", if on { "On" } else { "Standby" });
+    }
+    if state.power != Some(false) {
+        if let Some(input) = state.input {
+            let _ = writeln!(out, "  Input:     {}", input);
+        }
+        if let Some(mode) = state.sound_mode {
+            let _ = writeln!(out, "  Mode:      {}", mode);
+        }
+        if let Some(vol) = state.volume {
+            let muted = if state.mute == Some(true) {
+                " (muted)"
+            } else {
+                ""
+            };
+            let _ = writeln!(out, "  Volume:    {}/36{}", vol, muted);
+        }
+    }
+    if let Some(sub) = state.subwoofer_connected {
+        let _ = writeln!(
+            out,
+            "  Subwoofer: {}",
+            if sub { "Connected" } else { "Disconnected" }
+        );
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -404,5 +604,98 @@ mod tests {
         let times = scan_times(&["stealthtech", "--scan-timeout", "8", "scan"]);
         assert_eq!(times.window, Duration::from_secs(8));
         assert_eq!(times.limit, Duration::from_secs(8));
+    }
+
+    #[test]
+    fn cli_accepts_media_and_tuning_subcommands_and_rejects_manual_mode() {
+        assert!(Cli::try_parse_from(["stealthtech", "media", "play"]).is_ok());
+        assert!(Cli::try_parse_from(["stealthtech", "media", "pause"]).is_ok());
+        assert!(Cli::try_parse_from(["stealthtech", "media", "next"]).is_ok());
+        assert!(Cli::try_parse_from(["stealthtech", "media", "prev"]).is_ok());
+        assert!(Cli::try_parse_from(["stealthtech", "center-volume", "15"]).is_ok());
+        assert!(Cli::try_parse_from(["stealthtech", "rear-volume", "20"]).is_ok());
+        assert!(Cli::try_parse_from(["stealthtech", "balance", "50"]).is_ok());
+        assert!(Cli::try_parse_from(["stealthtech", "shape", "u-shape"]).is_ok());
+        assert!(Cli::try_parse_from(["stealthtech", "mode", "manual"]).is_err());
+    }
+
+    #[test]
+    fn format_device_info_shows_all_firmware_versions_and_state() {
+        let mut state = DeviceState::default();
+        state.apply_response(&Response::Power(true));
+        state.apply_response(&Response::CurrentInput(Input::Bluetooth));
+        state.apply_response(&Response::CurrentSoundMode(SoundMode::Music));
+        state.apply_response(&Response::Volume(12));
+        state.apply_response(&Response::MuteState(false));
+        state.apply_response(&Response::SubwooferConnected(true));
+        state.apply_response(&Response::FirmwareVersion {
+            fw_type: 1,
+            major: 1,
+            minor: 71,
+        });
+        state.apply_response(&Response::FirmwareVersion {
+            fw_type: 2,
+            major: 1,
+            minor: 68,
+        });
+        state.apply_response(&Response::FirmwareVersion {
+            fw_type: 3,
+            major: 1,
+            minor: 23,
+        });
+        state.apply_response(&Response::FirmwareVersion {
+            fw_type: 4,
+            major: 3,
+            minor: 0,
+        });
+
+        let text = format_device_info(Some("StealthTech Sound + Charge"), "AA:BB:CC", &state);
+        assert!(text.contains("Name:      StealthTech Sound + Charge"));
+        assert!(text.contains("Address:   AA:BB:CC"));
+        assert!(text.contains("Firmware:  MCU v1.71 / DSP v1.68 / EQ v1.23 / BT v3.0"));
+        assert!(text.contains("Power:     On"));
+        assert!(text.contains("Input:     Bluetooth"));
+        assert!(text.contains("Mode:      Music"));
+        assert!(text.contains("Volume:    12/36"));
+        assert!(text.contains("Subwoofer: Connected"));
+        assert!(!text.contains("update available"));
+
+        state.apply_response(&Response::FirmwareVersion {
+            fw_type: 4,
+            major: 2,
+            minor: 9,
+        });
+        let outdated = format_device_info(Some("StealthTech Sound + Charge"), "AA:BB:CC", &state);
+        assert!(outdated.contains("BT v2.9 (update available)"));
+    }
+
+    #[test]
+    fn info_helpers_handle_empty_partial_and_standby_states() {
+        let empty = DeviceState::default();
+        assert!(!has_live_info(&empty));
+
+        // Audio notifications that arrive before Power(false) must not display in standby.
+        let mut standby = DeviceState::default();
+        standby.apply_response(&Response::Volume(15));
+        standby.apply_response(&Response::CurrentInput(Input::HdmiArc));
+        standby.apply_response(&Response::CurrentSoundMode(SoundMode::Movies));
+        standby.apply_response(&Response::Power(false));
+        standby.apply_response(&Response::SubwooferConnected(true));
+        standby.apply_response(&Response::FirmwareVersion {
+            fw_type: 1,
+            major: 1,
+            minor: 71,
+        });
+        assert!(has_live_info(&standby));
+        assert!(state_burst_complete(&standby));
+        assert!(!firmware_burst_complete(&standby));
+
+        let text = format_device_info(Some("StealthTech Sound + Charge"), "AA:BB:CC", &standby);
+        assert!(text.contains("Power:     Standby"));
+        assert!(text.contains("Firmware:  MCU v1.71"));
+        assert!(text.contains("Subwoofer: Connected"));
+        assert!(!text.contains("Input:"));
+        assert!(!text.contains("Mode:"));
+        assert!(!text.contains("Volume:"));
     }
 }

@@ -20,7 +20,7 @@ let UPSTREAM_UUID;
 let state;
 
 // The protocol code of each firmware component, and its latest known version.
-const FIRMWARE_COMPONENTS = { mcu: 1, dsp: 2, eq: 3 };
+const FIRMWARE_COMPONENTS = { mcu: 1, dsp: 2, eq: 3, bt: 4 };
 const LATEST_FIRMWARE = {};
 
 const wasmReady = init().then(function () {
@@ -188,11 +188,18 @@ async function checkPreviousDevices() {
     if (navigator.bluetooth && navigator.bluetooth.getDevices) {
         try {
             const devices = await navigator.bluetooth.getDevices();
-            const prev = devices.find((d) => d.name && DEVICE_NAME_RE.test(d.name));
+            var stored = getLastBtDevice() || {};
+            const prev =
+                (stored.id && devices.find((d) => d.id === stored.id)) ||
+                devices.find((d) => d.name && DEVICE_NAME_RE.test(d.name));
             if (prev) {
                 bleDevice = prev;
                 bleDevice.addEventListener("gattserverdisconnected", onDisconnect);
-                var stored = getLastBtDevice() || {};
+                if (stored.id && prev.id && stored.id !== prev.id) {
+                    delete stored.firmware;
+                    delete stored.subwoofer;
+                }
+                if (prev.id) stored.id = prev.id;
                 stored.name = prev.name;
                 showSavedDevice(stored);
                 return;
@@ -220,13 +227,25 @@ async function setupGatt() {
     if (upstreamChar) {
         upstreamChar.removeEventListener("characteristicvaluechanged", onNotification);
     }
+    if (state) state.free();
+    state = new lib.WasmDeviceState();
+    lastStoredFirmware = null;
+    lastStoredSubwoofer = null;
+
     upstreamChar = await bleService.getCharacteristic(UPSTREAM_UUID);
     await upstreamChar.startNotifications();
     upstreamChar.addEventListener("characteristicvaluechanged", onNotification);
 }
 
-async function requestInitialState() {
+const INITIAL_FIRMWARE_DELAY_MS = 500;
+
+async function requestInitialState(request) {
     await write(lib.encode_state_request);
+    // Let the GetState notification burst drain before requesting the four
+    // firmware version notifications; back-to-back writes drop trailing
+    // version packets on the MCU/QCC3008 queue.
+    await new Promise((resolve) => setTimeout(resolve, INITIAL_FIRMWARE_DELAY_MS));
+    if (replaced(request) || !bleConnected) return;
     await write(lib.encode_firmware_version_request);
 }
 
@@ -336,7 +355,7 @@ async function connect() {
         await setupGatt();
         if (replaced(request)) return;
         onConnected();
-        await requestInitialState();
+        await requestInitialState(request);
     } catch (e) {
         if (replaced(request)) return;
         linkWanted = false;
@@ -357,7 +376,10 @@ async function reconnect() {
         if (navigator.bluetooth && navigator.bluetooth.getDevices) {
             try {
                 const devices = await navigator.bluetooth.getDevices();
-                const prev = devices.find((d) => d.name && DEVICE_NAME_RE.test(d.name));
+                const stored = getLastBtDevice();
+                const prev =
+                    (stored && stored.id && devices.find((d) => d.id === stored.id)) ||
+                    devices.find((d) => d.name && DEVICE_NAME_RE.test(d.name));
                 if (prev) {
                     bleDevice = prev;
                     bleDevice.addEventListener("gattserverdisconnected", onDisconnect);
@@ -380,7 +402,7 @@ async function reconnect() {
         await setupGatt();
         if (replaced(request)) return;
         onConnected();
-        await requestInitialState();
+        await requestInitialState(request);
     } catch (e) {
         if (replaced(request)) return;
         linkWanted = false;
@@ -396,7 +418,17 @@ function onConnected() {
 
     // Persist device as JSON for reconnect across refresh
     var existing = getLastBtDevice() || {};
-    existing.name = bleDevice.name || "";
+    var nextId = bleDevice.id || "";
+    var nextName = bleDevice.name || "";
+    var differentDevice =
+        (existing.id && nextId && existing.id !== nextId) ||
+        (!existing.id && existing.name && existing.name !== nextName);
+    if (differentDevice) {
+        delete existing.firmware;
+        delete existing.subwoofer;
+    }
+    if (nextId) existing.id = nextId;
+    existing.name = nextName;
     storage.set(BT_DEVICE_KEY, JSON.stringify(existing));
 
     if (ST.isActiveTransport("bluetooth")) {
@@ -483,7 +515,7 @@ function autoReconnect(attempt, request) {
             if (replaced(request)) return;
             reconnecting = false;
             onConnected();
-            await requestInitialState();
+            await requestInitialState(request);
         } catch (e) {
             if (replaced(request)) return;
             ST.addLogEntry("Reconnect attempt " + (attempt + 1) + " failed");

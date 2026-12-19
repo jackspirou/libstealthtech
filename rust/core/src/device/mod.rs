@@ -60,18 +60,23 @@ impl SharedDeviceState {
 /// (`WRITE_GAP_MS` in `bluetooth.js`).
 const WRITE_GAP: Duration = Duration::from_millis(150);
 
-/// The time of the last write of each setting.
+/// The time of the last write of each setting and of the most recent write.
 ///
 /// Two commands are for the same setting when they are the same kind of
-/// command, with any values. A request sets nothing, so it has no gap.
+/// command, with any values. A request sets nothing, so it has no per-setting
+/// gap, but every write updates `last_write` so [`StealthTechDevice::disconnect`]
+/// can let queued write-without-response packets flush before teardown.
 #[derive(Debug, Default)]
-struct WriteTimes(HashMap<Discriminant<Command>, Instant>);
+struct WriteTimes {
+    by_setting: HashMap<Discriminant<Command>, Instant>,
+    last_write: Option<Instant>,
+}
 
 impl WriteTimes {
     /// The setting of `command`, or `None` for a request.
     fn setting(command: &Command) -> Option<Discriminant<Command>> {
         match command {
-            Command::GetState | Command::GetFirmwareVersion => None,
+            Command::GetState | Command::GetFirmwareVersion | Command::GetSubwoofer => None,
             _ => Some(discriminant(command)),
         }
     }
@@ -80,16 +85,25 @@ impl WriteTimes {
     /// comes [`WRITE_GAP`] or more after the last write of the same setting.
     fn wait(&self, command: &Command, now: Instant) -> Duration {
         Self::setting(command)
-            .and_then(|setting| self.0.get(&setting))
+            .and_then(|setting| self.by_setting.get(&setting))
             .map_or(Duration::ZERO, |last| {
                 WRITE_GAP.saturating_sub(now.saturating_duration_since(*last))
             })
     }
 
+    /// The time that a disconnect must wait at `now`, so that the last
+    /// write-without-response can flush before the BLE link closes.
+    fn flush_wait(&self, now: Instant) -> Duration {
+        self.last_write.map_or(Duration::ZERO, |last| {
+            WRITE_GAP.saturating_sub(now.saturating_duration_since(last))
+        })
+    }
+
     /// Record that a write of `command` ended at `now`.
     fn record(&mut self, command: &Command, now: Instant) {
+        self.last_write = Some(now);
         if let Some(setting) = Self::setting(command) {
-            self.0.insert(setting, now);
+            self.by_setting.insert(setting, now);
         }
     }
 }
@@ -284,12 +298,12 @@ impl StealthTechDevice {
         self.send(Command::SetPower(on)).await
     }
 
-    /// Send a play/pause command via Bluetooth media control.
+    /// Send a play/pause command via Bluetooth media control (0=play, 1=pause).
     pub async fn set_play_pause(&mut self, value: u8) -> anyhow::Result<()> {
         self.send(Command::SetPlayPause(value)).await
     }
 
-    /// Send a skip track command via Bluetooth media control (0=forward, 1=back).
+    /// Send a skip track command via Bluetooth media control (2=previous, 3=next).
     pub async fn set_skip(&mut self, value: u8) -> anyhow::Result<()> {
         self.send(Command::SetSkip(value)).await
     }
@@ -304,8 +318,20 @@ impl StealthTechDevice {
         self.send(Command::GetFirmwareVersion).await
     }
 
+    /// Request subwoofer connection status (response arrives via notification).
+    pub async fn request_subwoofer(&mut self) -> anyhow::Result<()> {
+        self.send(Command::GetSubwoofer).await
+    }
+
     /// Disconnect from the device.
+    ///
+    /// Waits briefly when a write completed less than [`WRITE_GAP`] ago so
+    /// queued write-without-response packets can flush before teardown.
     pub async fn disconnect(&mut self) -> anyhow::Result<()> {
+        let wait = self.write_times.flush_wait(Instant::now());
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
         self.connection.disconnect().await
     }
 
@@ -419,13 +445,17 @@ impl StealthTechDevice {
             Command::SetSoundMode(mode) => s.sound_mode = Some(mode),
             Command::SetPower(on) => s.power = Some(on),
             Command::SetFabric(fabric_id) => s.fabric = Some(fabric_id),
-            Command::SetConfigShape(shape) => s.config_shape = Some(shape),
+            Command::SetConfigShape(shape) => {
+                s.layout = Some(shape.to_byte());
+                s.config_shape = Some(shape);
+            }
             Command::SetArmType(arm_type) => s.arm_type = Some(arm_type),
             // A media command and a request change no state value.
             Command::SetPlayPause(_)
             | Command::SetSkip(_)
             | Command::GetState
-            | Command::GetFirmwareVersion => {}
+            | Command::GetFirmwareVersion
+            | Command::GetSubwoofer => {}
         });
         Ok(())
     }
@@ -455,5 +485,22 @@ mod tests {
 
         times.record(&Command::GetState, start);
         assert_eq!(times.wait(&Command::GetState, after(40)), Duration::ZERO);
+    }
+
+    #[test]
+    fn disconnect_waits_for_recent_write_to_flush() {
+        let start = Instant::now();
+        let after = |ms| start + Duration::from_millis(ms);
+        let mut times = WriteTimes::default();
+
+        assert_eq!(times.flush_wait(start), Duration::ZERO);
+
+        times.record(&Command::SetPlayPause(0), start);
+        assert_eq!(times.flush_wait(after(40)), Duration::from_millis(110));
+        assert_eq!(times.flush_wait(after(150)), Duration::ZERO);
+        assert_eq!(times.flush_wait(after(200)), Duration::ZERO);
+
+        times.record(&Command::GetState, after(300));
+        assert_eq!(times.flush_wait(after(320)), Duration::from_millis(130));
     }
 }

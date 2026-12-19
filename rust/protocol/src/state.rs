@@ -6,7 +6,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::characteristics::{
-    FirmwareComponentVersion, LATEST_DSP_VERSION, LATEST_EQ_VERSION, LATEST_MCU_VERSION,
+    FirmwareComponentVersion, LATEST_BT_VERSION, LATEST_DSP_VERSION, LATEST_EQ_VERSION,
+    LATEST_MCU_VERSION,
 };
 use crate::commands::{ConfigShape, Input, Response, SoundMode};
 
@@ -46,9 +47,11 @@ pub struct DeviceState {
     pub subwoofer_connected: Option<bool>,
 
     // === Tuning ===
-    /// Fabric covering type ID. MCU: `AppDate.CovingVal`.
+    /// Fabric covering type ID (0-5). MCU: `AppDate.CovingVal`.
     pub fabric: Option<u8>,
-    /// Configuration shape for surround calibration. MCU: `AppDate.SystemLayoutVal`.
+    /// Raw system layout ID (0-14). MCU: `AppDate.SystemLayoutVal`.
+    pub layout: Option<u8>,
+    /// Configuration shape for surround calibration (named subset 0-3 of `layout`).
     pub config_shape: Option<ConfigShape>,
     /// Arm type. MCU: `AppDate.ArmType`.
     pub arm_type: Option<u8>,
@@ -63,9 +66,10 @@ pub struct DeviceState {
     pub dsp_version: Option<FirmwareComponentVersion>,
     /// EQ firmware version (fw_type=3).
     pub eq_version: Option<FirmwareComponentVersion>,
-    /// Legacy single firmware version string (kept for backward compat).
-    /// This is overwritten by each firmware notification; prefer the
-    /// per-component fields above.
+    /// Bluetooth chipset (QCC3008) firmware version (fw_type=4).
+    pub bt_version: Option<FirmwareComponentVersion>,
+    /// Combined firmware version summary across all reported components
+    /// (for example `"MCU v1.71 / DSP v1.68 / EQ v1.23 / BT v3.0"`).
     pub firmware_version: Option<String>,
     /// Model number from Device Information Service.
     pub model_number: Option<String>,
@@ -94,7 +98,10 @@ impl DeviceState {
             Response::MuteState(v) => self.mute = Some(*v),
             Response::QuietMode(v) => self.quiet_couch = Some(*v),
             Response::Balance(v) => self.balance = Some(*v),
-            Response::Layout(v) => self.config_shape = ConfigShape::from_byte(*v).ok(),
+            Response::Layout(v) => {
+                self.layout = Some(*v);
+                self.config_shape = ConfigShape::from_byte(*v).ok();
+            }
             Response::CurrentInput(v) => self.input = Some(*v),
             Response::Power(v) => self.power = Some(*v),
             Response::CurrentSoundMode(v) => self.sound_mode = Some(*v),
@@ -112,15 +119,27 @@ impl DeviceState {
                     1 => self.mcu_version = Some(ver),
                     2 => self.dsp_version = Some(ver),
                     3 => self.eq_version = Some(ver),
+                    4 => self.bt_version = Some(ver),
                     _ => {}
                 }
-                let name = match fw_type {
-                    1 => "MCU",
-                    2 => "DSP",
-                    3 => "EQ",
-                    _ => "Unknown",
+                let mut parts = Vec::with_capacity(4);
+                if let Some(v) = self.mcu_version {
+                    parts.push(format!("MCU {v}"));
+                }
+                if let Some(v) = self.dsp_version {
+                    parts.push(format!("DSP {v}"));
+                }
+                if let Some(v) = self.eq_version {
+                    parts.push(format!("EQ {v}"));
+                }
+                if let Some(v) = self.bt_version {
+                    parts.push(format!("BT {v}"));
+                }
+                self.firmware_version = if parts.is_empty() {
+                    Some(format!("Unknown {ver}"))
+                } else {
+                    Some(parts.join(" / "))
                 };
-                self.firmware_version = Some(format!("{} v{}.{}", name, major, minor));
             }
             Response::Unknown { .. } => {}
         }
@@ -131,7 +150,11 @@ impl DeviceState {
     /// Returns `None` if no firmware version info has been received yet.
     pub fn firmware_update_available(&self) -> Option<bool> {
         // Need at least one component to make a determination
-        if self.mcu_version.is_none() && self.dsp_version.is_none() && self.eq_version.is_none() {
+        if self.mcu_version.is_none()
+            && self.dsp_version.is_none()
+            && self.eq_version.is_none()
+            && self.bt_version.is_none()
+        {
             return None;
         }
 
@@ -143,7 +166,10 @@ impl DeviceState {
                 .is_some_and(|v| !v.is_at_least(&LATEST_DSP_VERSION))
             || self
                 .eq_version
-                .is_some_and(|v| !v.is_at_least(&LATEST_EQ_VERSION));
+                .is_some_and(|v| !v.is_at_least(&LATEST_EQ_VERSION))
+            || self
+                .bt_version
+                .is_some_and(|v| !v.is_at_least(&LATEST_BT_VERSION));
 
         Some(outdated)
     }
@@ -192,5 +218,57 @@ mod tests {
         };
         state.apply_response(&Response::SubwooferConnected(true));
         assert_eq!(state.subwoofer_connected, Some(true));
+    }
+
+    #[test]
+    fn apply_response_stores_raw_layout_beyond_named_shapes() {
+        let mut state = DeviceState::default();
+        state.apply_response(&Response::Layout(5));
+        assert_eq!(state.layout, Some(5));
+        assert_eq!(state.config_shape, None);
+
+        state.apply_response(&Response::Layout(2));
+        assert_eq!(state.layout, Some(2));
+        assert_eq!(state.config_shape, Some(ConfigShape::UShape));
+    }
+
+    #[test]
+    fn apply_response_combines_all_four_firmware_versions_and_checks_bt_updates() {
+        let mut state = DeviceState::default();
+        state.apply_response(&Response::FirmwareVersion {
+            fw_type: 1,
+            major: 1,
+            minor: 71,
+        });
+        assert_eq!(state.firmware_version.as_deref(), Some("MCU v1.71"));
+
+        state.apply_response(&Response::FirmwareVersion {
+            fw_type: 2,
+            major: 1,
+            minor: 68,
+        });
+        state.apply_response(&Response::FirmwareVersion {
+            fw_type: 3,
+            major: 1,
+            minor: 23,
+        });
+        state.apply_response(&Response::FirmwareVersion {
+            fw_type: 4,
+            major: 3,
+            minor: 0,
+        });
+        assert_eq!(
+            state.firmware_version.as_deref(),
+            Some("MCU v1.71 / DSP v1.68 / EQ v1.23 / BT v3.0")
+        );
+        assert_eq!(state.firmware_update_available(), Some(false));
+
+        // Older BT firmware v2.8 triggers update available
+        state.apply_response(&Response::FirmwareVersion {
+            fw_type: 4,
+            major: 2,
+            minor: 8,
+        });
+        assert_eq!(state.firmware_update_available(), Some(true));
     }
 }
