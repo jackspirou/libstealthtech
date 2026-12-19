@@ -29,7 +29,7 @@
     var reconnectAttempts = 0;
     var MAX_RECONNECT_DELAY = 30000;
     var MAX_RECONNECT_ATTEMPTS = 50;
-    var LAST_DEVICE_KEY = "stealthtech-last-device";
+    var LAST_DEVICE_KEY = ST.deviceKeys.server;
 
     // ---------- API helpers ----------
 

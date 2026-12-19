@@ -49,7 +49,7 @@ const connectionControls = $("#connection-controls");
 const statusDot = $("#status-dot");
 const statusText = $("#status-text");
 
-const BT_DEVICE_KEY = "stealthtech-last-bt-device";
+const BT_DEVICE_KEY = ST.deviceKeys.bluetooth;
 const DEVICE_NAME_RE = /stealthtech|lovesac|sound.*charge|hk_lovesac|ee4034/i;
 
 function getLastBtDevice() {
