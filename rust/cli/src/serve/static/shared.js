@@ -85,8 +85,8 @@
   var mediaButtons = [
     { el: $("#play-btn"), action: "play-pause", value: 0, label: "Play" },
     { el: $("#pause-btn"), action: "play-pause", value: 1, label: "Pause" },
-    { el: $("#skip-fwd-btn"), action: "skip", value: 3, label: "Skip forward" },
-    { el: $("#skip-back-btn"), action: "skip", value: 2, label: "Skip back" },
+    { el: $("#skip-fwd-btn"), action: "skip", value: 3, label: "Next track" },
+    { el: $("#skip-back-btn"), action: "skip", value: 2, label: "Previous track" },
   ];
 
   // The saved device row and the "or" divider of each transport
@@ -101,10 +101,16 @@
     return null;
   }
 
+  // Show one option button as selected or not, also to a screen reader
+  function setSelected(btn, selected) {
+    btn.classList.toggle("active", selected);
+    btn.setAttribute("aria-pressed", selected ? "true" : "false");
+  }
+
   // Show one button of a group as selected. With null, no button is selected.
   function selectButton(buttons, selected) {
     buttons.forEach(function (btn) {
-      btn.classList.toggle("active", btn === selected);
+      setSelected(btn, btn === selected);
     });
   }
 
@@ -112,7 +118,7 @@
   // selected. The Bluetooth input has a second button in the music guide.
   function selectInput(input) {
     inputButtons.forEach(function (btn) {
-      btn.classList.toggle("active", btn.dataset.input === input);
+      setSelected(btn, btn.dataset.input === input);
     });
   }
 
@@ -146,11 +152,31 @@
     balance: { el: $("#balance-slider"), val: $("#balance-value") },
   };
 
+  // The sound profile field of each slider
+  var profileFields = {
+    volume: "volume",
+    bass: "bass",
+    treble: "treble",
+    "center-volume": "centerVolume",
+    "rear-volume": "rearVolume",
+    balance: "balance",
+  };
+
+  // The name of each slider in an error message
+  var sliderLabels = {
+    volume: "master volume",
+    bass: "bass",
+    treble: "treble",
+    "center-volume": "center volume",
+    "rear-volume": "rear volume",
+    balance: "balance",
+  };
+
   // Toggle buttons
   var toggles = {
-    power: { el: $("#power-btn") },
-    mute: { el: $("#mute-btn") },
-    quietCouch: { el: $("#quiet-couch-btn") },
+    power: { el: $("#power-btn"), label: "Power" },
+    mute: { el: $("#mute-btn"), label: "Mute" },
+    quietCouch: { el: $("#quiet-couch-btn"), label: "Quiet Couch" },
   };
 
   // ---------- Theme ----------
@@ -223,10 +249,11 @@
   function showToast(message, type) {
     if (!toastEl) {
       toastEl = document.createElement("div");
-      toastEl.setAttribute("role", "alert");
       document.body.appendChild(toastEl);
     }
 
+    // A screen reader reads an error at once, and other news when it can
+    toastEl.setAttribute("role", type === "error" ? "alert" : "status");
     toastEl.className = type === "error" ? "error-toast" : "info-toast";
     toastEl.textContent = message;
     toastEl.classList.add("visible");
@@ -447,7 +474,6 @@
       return false;
     },
     setEnabled: function () {},
-    valuesShown: function () {},
     controlChanged: function () {},
     deviceDisconnected: function () {},
   };
@@ -641,9 +667,40 @@
     applyControlState();
   }
 
+  // The slider values and the selection of the reports that came during a
+  // profile transition. The values of the profile replace them after a
+  // successful apply. After a failed apply they show, because they are the
+  // last values that the couch reported.
+  var heldValues = null;
+
+  function showControlValues(sliderValues, selection) {
+    Object.keys(sliderValues).forEach(function (key) {
+      setSlider(key, sliderValues[key]);
+    });
+    if (selection) {
+      inputButtons.forEach(function (btn) {
+        setSelected(btn, selection.input === inputMap[btn.dataset.input]);
+      });
+      modeButtons.forEach(function (btn) {
+        setSelected(btn, selection.mode === modeMap[btn.dataset.mode]);
+      });
+    }
+  }
+
+  function showHeldValues() {
+    var held = heldValues;
+    heldValues = null;
+    if (held) showControlValues(held.sliders, held.selection);
+  }
+
+  function dropHeldValues() {
+    heldValues = null;
+  }
+
   // Add the values of one state report to a view. A later report replaces
-  // the values of an earlier one. A profile transition and a slider in use
-  // refuse a value when the report arrives, as they did before.
+  // the values of an earlier one. A slider in use refuses a value when the
+  // report arrives. A profile transition holds the slider values and the
+  // selection.
   function collectValues(view, state) {
     if (state.mute != null) view.mute = state.mute;
     if (state.quiet_couch != null) view.quietCouch = state.quiet_couch;
@@ -652,17 +709,20 @@
     var input = state.input ? inputNormalize[state.input] || state.input : null;
     // The reports during a profile transition are stale. The success handler
     // of sendProfileCommands sets the sliders, the input, and the sound mode.
-    if (!soundProfiles.applying()) {
-      Object.keys(sliderStateKeys).forEach(function (key) {
-        var value = state[sliderStateKeys[key]];
-        if (value != null && !sliders[key]._dragging && !sliders[key]._pending) view.sliders[key] = value;
-      });
-      // A report with no input or no sound mode clears that selection
-      view.selection = {
-        input: input,
-        mode: state.sound_mode ? modeNormalize[state.sound_mode] || state.sound_mode : null,
-      };
+    var target = view;
+    if (soundProfiles.applying()) {
+      if (!heldValues) heldValues = { sliders: {} };
+      target = heldValues;
     }
+    Object.keys(sliderStateKeys).forEach(function (key) {
+      var value = state[sliderStateKeys[key]];
+      if (value != null && !sliders[key]._dragging && !sliders[key]._pending) target.sliders[key] = value;
+    });
+    // A report with no input or no sound mode clears that selection
+    target.selection = {
+      input: input,
+      mode: state.sound_mode ? modeNormalize[state.sound_mode] || state.sound_mode : null,
+    };
     // The media controls follow the input of the last report
     view.mediaInput = input;
     if (state.config_shape != null) view.shape = shapeNormalize[state.config_shape] || state.config_shape;
@@ -681,25 +741,11 @@
     }
 
     // A transition can start between the report and the frame that shows it
-    if (!soundProfiles.applying()) {
-      Object.keys(view.sliders).forEach(function (key) {
-        setSlider(key, view.sliders[key]);
-      });
-      if (view.selection) {
-        inputButtons.forEach(function (btn) {
-          btn.classList.toggle("active", view.selection.input === inputMap[btn.dataset.input]);
-        });
-        modeButtons.forEach(function (btn) {
-          btn.classList.toggle("active", view.selection.mode === modeMap[btn.dataset.mode]);
-        });
-      }
-    }
-
-    soundProfiles.valuesShown();
+    if (!soundProfiles.applying()) showControlValues(view.sliders, view.selection);
 
     if (view.shape != null) {
       shapeButtons.forEach(function (btn) {
-        btn.classList.toggle("active", view.shape === shapeMap[btn.dataset.shape]);
+        setSelected(btn, view.shape === shapeMap[btn.dataset.shape]);
       });
     }
 
@@ -841,7 +887,7 @@
           slider._committed = value;
           slider._pending = false;
           if (state) updateUI(state);
-          soundProfiles.controlChanged();
+          soundProfiles.controlChanged(profileFields[key]);
           trackSuccess();
           trackEvent("slider_change", { slider: key, value: value });
         })
@@ -851,7 +897,7 @@
             slider.el.value = prev;
             updateSliderDisplay(slider, prev);
           }
-          showError("Failed to set " + key + ": " + e.message);
+          showError("Could not set " + sliderLabels[key] + ": " + e.message);
         });
     });
   });
@@ -896,7 +942,7 @@
         .catch(function (e) {
           toggle.el.classList.toggle("active", currentValue);
           toggle.el.setAttribute("aria-pressed", currentValue);
-          showError("Failed to toggle " + key + ": " + e.message);
+          showError("Could not change " + toggle.label + ": " + e.message);
         });
     });
   });
@@ -920,13 +966,13 @@
       t.send("input", input)
         .then(function (state) {
           if (state) updateUI(state);
-          soundProfiles.controlChanged();
+          soundProfiles.controlChanged("input");
           trackSuccess();
           trackEvent("input_select", { input: input });
         })
         .catch(function (e) {
           selectInput(prevInput);
-          showError("Failed to set input: " + e.message);
+          showError("Could not change the input source: " + e.message);
         });
     });
   });
@@ -951,13 +997,13 @@
       t.send("mode", mode)
         .then(function (state) {
           if (state) updateUI(state);
-          soundProfiles.controlChanged();
+          soundProfiles.controlChanged("soundMode");
           trackSuccess();
           trackEvent("mode_select", { mode: mode });
         })
         .catch(function (e) {
           selectButton(modeButtons, prevActive);
-          showError("Failed to set mode: " + e.message);
+          showError("Could not change the sound mode: " + e.message);
         });
     });
   });
@@ -985,7 +1031,7 @@
         })
         .catch(function (e) {
           selectButton(shapeButtons, prevActive);
-          showError("Failed to set shape: " + e.message);
+          showError("Could not change the couch shape: " + e.message);
         });
     });
   });
@@ -1001,11 +1047,18 @@
 
       t.send(cfg.action, cfg.value)
         .then(function () {
+          // The couch reports no play state, so the button shows only that
+          // the command went out
+          cfg.el.classList.add("sent");
+          clearTimeout(cfg.sentTimer);
+          cfg.sentTimer = setTimeout(function () {
+            cfg.el.classList.remove("sent");
+          }, 600);
           trackSuccess();
           trackEvent("media_control", { action: cfg.action });
         })
         .catch(function (e) {
-          showError(cfg.label + " failed: " + e.message);
+          showError("Could not send " + cfg.label + ": " + e.message);
         });
     });
   });
@@ -1043,8 +1096,10 @@
   }
   loadTipCounters();
 
-  // Another tab changed the storage: read the memory copies again
-  window.addEventListener("storage", function () {
+  // Another tab changed a tip counter, or cleared the storage (no key): read
+  // the memory copies again
+  window.addEventListener("storage", function (event) {
+    if (event.key !== null && event.key !== TIP_ACTIONS_KEY && event.key !== TIP_DISMISSED_KEY && event.key !== TIP_CLICKED_KEY) return;
     loadTipCounters();
   });
 
@@ -1107,20 +1162,19 @@
     };
   }
 
-  // Shows the values of a profile on the controls
+  // Shows the values of a profile on the controls. A control keeps its value
+  // when the profile has no value for it.
   function showProfileValues(profile) {
     var mode = profile.soundMode && profile.soundMode !== "manual" ? profile.soundMode : null;
 
-    if (profile.volume != null) setSlider("volume", profile.volume);
-    setSlider("bass", profile.bass);
-    setSlider("treble", profile.treble);
-    setSlider("balance", profile.balance);
-    setSlider("center-volume", profile.centerVolume);
-    setSlider("rear-volume", profile.rearVolume);
+    Object.keys(profileFields).forEach(function (key) {
+      var value = profile[profileFields[key]];
+      if (value != null) setSlider(key, value);
+    });
 
     if (mode) {
       modeButtons.forEach(function (b) {
-        b.classList.toggle("active", b.dataset.mode === mode);
+        setSelected(b, b.dataset.mode === mode);
       });
     }
 
@@ -1129,26 +1183,75 @@
 
   // ---------- Dialogs ----------
 
+  // Each dialog heading gets its own id. A closed dialog stays in the page
+  // for its fade, so the next dialog can be there at the same time.
+  var dialogCount = 0;
+
+  // The elements of a dialog that Tab can go to
+  function focusableIn(dialog) {
+    return Array.prototype.filter.call(
+      dialog.querySelectorAll("button, input, select, textarea, a[href], [tabindex]"),
+      function (el) {
+        return !el.disabled && el.tabIndex >= 0 && !el.hidden;
+      },
+    );
+  }
+
+  // Opens a dialog. Only one dialog is open at a time: with an open dialog,
+  // this gives null. A dialog that closes can open the next dialog at once.
+  // Focus goes to the first input or to the Cancel button, else to the
+  // close button. Tab stays in the dialog. Close gives the focus back.
   function showModal(innerHtml) {
-    if ($(".confirm-overlay")) return null;
+    if ($(".confirm-overlay.visible")) return null;
+    var opener = document.activeElement;
     var overlay = document.createElement("div");
     overlay.className = "confirm-overlay";
     overlay.innerHTML =
-      '<div class="confirm-dialog">' +
+      '<div class="confirm-dialog" role="dialog" aria-modal="true">' +
       '<button class="confirm-close" aria-label="Close">&times;</button>' +
       innerHtml +
       "</div>";
+    var dialog = overlay.querySelector(".confirm-dialog");
+    var heading = dialog.querySelector("h3");
+    if (heading) {
+      heading.id = "dialog-title-" + ++dialogCount;
+      dialog.setAttribute("aria-labelledby", heading.id);
+    } else {
+      dialog.setAttribute("aria-label", "Dialog");
+    }
+
+    var closed = false;
 
     function close() {
+      if (closed) return;
+      closed = true;
       document.removeEventListener("keydown", onKey);
       overlay.classList.remove("visible");
+      // A dialog that opens next takes the focus from here
+      if (opener && opener.focus && document.contains(opener)) opener.focus();
       setTimeout(function () {
         overlay.remove();
       }, 200);
     }
 
     function onKey(e) {
-      if (e.key === "Escape") close();
+      if (e.key === "Escape") {
+        close();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      var items = focusableIn(dialog);
+      if (!items.length) return;
+      var first = items[0];
+      var last = items[items.length - 1];
+      var inside = dialog.contains(document.activeElement);
+      if (e.shiftKey && (!inside || document.activeElement === first)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (!inside || document.activeElement === last)) {
+        e.preventDefault();
+        first.focus();
+      }
     }
 
     overlay.querySelector(".confirm-close").addEventListener("click", close);
@@ -1160,11 +1263,14 @@
     document.body.appendChild(overlay);
     overlay.offsetHeight; // eslint-disable-line no-unused-expressions
     overlay.classList.add("visible");
+    (dialog.querySelector("input, .confirm-no") || dialog.querySelector(".confirm-close")).focus();
 
     return { overlay: overlay, close: close };
   }
 
-  function showConfirm(title, message, onConfirm) {
+  // Asks the user before an action. The button that confirms has the verb
+  // of the action as its label.
+  function showConfirm(title, message, onConfirm, confirmLabel) {
     var m = showModal(
       "<h3>" +
         escapeHtml(title) +
@@ -1173,8 +1279,10 @@
         escapeHtml(message) +
         "</p>" +
         '<div class="confirm-actions">' +
-        '<button class="btn btn-secondary btn-sm confirm-no">No</button>' +
-        '<button class="btn btn-danger btn-sm confirm-yes">Yes</button>' +
+        '<button class="btn btn-secondary btn-sm confirm-no">Cancel</button>' +
+        '<button class="btn btn-danger btn-sm confirm-yes">' +
+        escapeHtml(confirmLabel || "OK") +
+        "</button>" +
         "</div>",
     );
     if (!m) return;
@@ -1256,6 +1364,8 @@
       return devicePoweredOn === true;
     },
     showQueuedValues: showQueuedValues,
+    showHeldValues: showHeldValues,
+    dropHeldValues: dropHeldValues,
     buildProfileFromSliders: buildProfileFromSliders,
     showProfileValues: showProfileValues,
     registerProfiles: function (owner) {
@@ -1280,11 +1390,19 @@
       if (srvConnectionControls) srvConnectionControls.classList.remove("slim");
       if (btConnectionControls) btConnectionControls.classList.remove("slim");
     },
+    // Each reset that a page script defined. A page script that failed at
+    // load can lack its reset, or its reset can fail. The other resets
+    // still run.
     resetAll: function () {
-      StealthTech.resetLayout();
-      StealthTech.resetTip();
-      StealthTech.forgetDevices();
-      StealthTech.clearProfiles();
+      setTheme("auto");
+      ["resetLayout", "resetTip", "forgetDevices", "clearProfiles"].forEach(function (name) {
+        if (typeof StealthTech[name] !== "function") return;
+        try {
+          StealthTech[name]();
+        } catch (e) {
+          // The next reset runs
+        }
+      });
     },
   };
 })();
