@@ -473,7 +473,17 @@
         // then clear after a settling window.
         _settling = true;
         clearTimeout(_transitionTimer);
-        _transitionTimer = setTimeout(_endTransition, 800);
+        _transitionTimer = setTimeout(function () {
+          _endTransition();
+          // The ignored reports can include a change from the remote or from
+          // a control of this page. Read the state of the device again, so
+          // the page shows what the device has. A transport without
+          // requestState keeps the profile values.
+          var active = getActiveTransport();
+          if (active && active.requestState) {
+            active.requestState().catch(function () {});
+          }
+        }, 800);
 
         if (onSuccess) onSuccess();
       })
