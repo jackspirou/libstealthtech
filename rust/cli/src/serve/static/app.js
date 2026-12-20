@@ -90,6 +90,15 @@
         });
     }
 
+    // Read the state that the server has and show it. The state of the
+    // server follows each notification of the device, so this needs no
+    // command to the device. The WebSocket owns a disconnect.
+    function requestState() {
+        return apiGet("/api/state").then(function (state) {
+            if (state.connected && ST.isActiveTransport("server")) ST.updateUI(state);
+        });
+    }
+
     // ---------- Connection state ----------
 
     var connected = false;
@@ -360,5 +369,6 @@
         disconnect: disconnect,
         send: send,
         sendAll: sendAll,
+        requestState: requestState,
     });
 })();

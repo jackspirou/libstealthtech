@@ -295,6 +295,13 @@ function send(action, value) {
     return write(() => lib.encode_command(action, value), action);
 }
 
+// Ask the device for its state. The answer arrives as notifications. The
+// request goes after each write that is in the queue.
+function requestState() {
+    if (!bleConnected) return Promise.resolve();
+    return write(lib.encode_state_request);
+}
+
 // ---------- Card state helpers ----------
 
 function setStatusDisconnected() {
@@ -611,4 +618,5 @@ ST.registerTransport("bluetooth", {
     isConnected: function () { return bleConnected || linkWanted; },
     disconnect: disconnect,
     send: send,
+    requestState: requestState,
 });
