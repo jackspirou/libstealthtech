@@ -121,6 +121,12 @@ of the page, but the browser gives that address to Google in the headers of its
 requests. To send nothing, use `--no-analytics` or set `DO_NOT_TRACK=1`.
 [GOOGLE_ANALYTICS.md](GOOGLE_ANALYTICS.md) lists each event.
 
+In the Web Bluetooth mode, the device list shows a couch that advertises the
+control service. If your couch is not in the list, select Cancel, then "Scan
+by name". After an audio pairing between the computer and the couch, a scan by
+name can show two entries with the same name. Only one entry gives control. If
+one entry fails, scan again and select the other entry.
+
 ### Reverse engineering tools
 
 ```bash

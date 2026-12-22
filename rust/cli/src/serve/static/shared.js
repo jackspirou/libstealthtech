@@ -248,6 +248,8 @@
 
   var toastEl = null;
   var toastTimeout = null;
+  // About 14 characters in a second, a slow rate for a person who reads
+  var ERROR_READ_MS_PER_CHARACTER = 70;
 
   function showError(message) {
     showToast(message, "error");
@@ -265,10 +267,12 @@
     toastEl.textContent = message;
     toastEl.classList.add("visible");
 
+    // An error stays for the time that a person needs to read it
+    var duration = type === "error" ? Math.max(4000, message.length * ERROR_READ_MS_PER_CHARACTER) : 2000;
     clearTimeout(toastTimeout);
     toastTimeout = setTimeout(function () {
       toastEl.classList.remove("visible");
-    }, type === "error" ? 4000 : 2000);
+    }, duration);
   }
 
   // ---------- Notification log ----------

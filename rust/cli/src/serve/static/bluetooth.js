@@ -39,6 +39,8 @@ wasmReady.catch(function (e) {
 // ---------- DOM references ----------
 
 const connectBtn = $("#connect-btn");
+const scanByName = $("#bt-scan-by-name");
+const scanByNameBtn = $("#bt-scan-by-name-btn");
 const btSavedDevice = $("#bt-saved-device");
 const btScanDivider = $("#bt-scan-divider");
 const compatBanner = $("#compat-banner");
@@ -51,6 +53,32 @@ const statusText = $("#status-text");
 
 const BT_DEVICE_KEY = ST.deviceKeys.bluetooth;
 const DEVICE_NAME_RE = /stealthtech|lovesac|sound.*charge|hk_lovesac|ee4034/i;
+
+// The starts of the names that a couch can have in the chooser.
+const NAME_PREFIXES = [
+    "StealthTech",
+    "stealthtech",
+    "Stealth Tech",
+    "Lovesac",
+    "lovesac",
+    "Sound + Charge",
+    "Sound+Charge",
+    "HK_Lovesac",
+    "hk_lovesac",
+    "EE4034",
+    "ee4034",
+];
+
+// The filters of the chooser. The usual scan lists a device that has a couch
+// name and advertises the control service. The audio entry of a couch has the
+// name but not the service, so the list does not have it. One measured unit
+// advertises the service (docs/reverse-engineering.md). A scan by name lists
+// each device with a couch name, for a unit that does not advertise it.
+function chooserFilters(byName) {
+    return NAME_PREFIXES.map(function (prefix) {
+        return byName ? { namePrefix: prefix } : { namePrefix: prefix, services: [SERVICE_UUID] };
+    });
+}
 
 function getLastBtDevice() {
     var raw = storage.get(BT_DEVICE_KEY);
@@ -174,6 +202,9 @@ function showSavedDevice(device) {
         onReconnect: reconnect,
         onForget: function () {
             storage.remove(BT_DEVICE_KEY);
+            // With no saved device, the name selects the permitted devices.
+            forgetPermitted();
+            if (bleDevice) bleDevice.removeEventListener("gattserverdisconnected", onDisconnect);
             bleDevice = null;
             btSavedDevice.style.display = "none";
             btSavedDevice.innerHTML = "";
@@ -188,6 +219,13 @@ function showSavedDevice(device) {
 // service. A connection to the Classic entry fails with this error.
 function isUnsupportedDevice(e) {
     return e.name === "NetworkError" && /unsupported device/i.test(e.message || "");
+}
+
+// The browser does not know a device after some minutes with no link. A
+// connection to the device then fails with this error until a scan finds the
+// device again.
+function isUnknownToBrowser(e) {
+    return e.name === "NetworkError" && /no longer in range/i.test(e.message || "");
 }
 
 // The ids of the devices that failed with that error since the page loaded.
@@ -208,18 +246,28 @@ function releaseUnsupported(device) {
 // be the Classic entry. With no saved id, the name selects the devices.
 async function permittedDevices() {
     if (!navigator.bluetooth || !navigator.bluetooth.getDevices) return [];
+    // The saved device at the time of the call selects the devices.
+    var stored = getLastBtDevice() || {};
     var devices;
     try {
         devices = await navigator.bluetooth.getDevices();
     } catch (e) {
         return [];
     }
-    var stored = getLastBtDevice() || {};
     return devices.filter(function (d) {
         if (unsupportedIds.has(d.id)) return false;
         if (stored.id) return d.id === stored.id;
         return d.name && DEVICE_NAME_RE.test(d.name);
     });
+}
+
+// Remove the permission of each device that the page can connect to without
+// the chooser. With the permission, a later load of the page shows a device
+// that the user removed. A browser without forget() keeps the permission.
+async function forgetPermitted() {
+    for (const device of await permittedDevices()) {
+        if (typeof device.forget === "function") device.forget().catch(function () {});
+    }
 }
 
 async function checkPreviousDevices() {
@@ -352,7 +400,9 @@ function setCardDisconnected() {
 
 // ---------- Connect ----------
 
-async function connect() {
+// Let the user select a device in the chooser, then connect to it. `byName`
+// selects the filters of the chooser.
+async function connect(byName) {
     const request = newLinkRequest(true);
     try {
         statusDot.className = "status-dot connecting";
@@ -361,24 +411,13 @@ async function connect() {
 
         await wasmReady;
         // The browser opens the device chooser only for a recent click. After
-        // a slow load of the WASM module, the click is too old.
+        // a slow load of the WASM module, or after a slow failure of a
+        // reconnect, the click is too old.
         if (navigator.userActivation && !navigator.userActivation.isActive) {
-            throw new Error("Bluetooth control loaded slowly. Try to connect again.");
+            throw new Error("The browser needs a new click to show the devices. Try to connect again.");
         }
         bleDevice = await navigator.bluetooth.requestDevice({
-            filters: [
-                { namePrefix: "StealthTech" },
-                { namePrefix: "stealthtech" },
-                { namePrefix: "Stealth Tech" },
-                { namePrefix: "Lovesac" },
-                { namePrefix: "lovesac" },
-                { namePrefix: "Sound + Charge" },
-                { namePrefix: "Sound+Charge" },
-                { namePrefix: "HK_Lovesac" },
-                { namePrefix: "hk_lovesac" },
-                { namePrefix: "EE4034" },
-                { namePrefix: "ee4034" },
-            ],
+            filters: chooserFilters(byName),
             optionalServices: [SERVICE_UUID],
         });
         bleDevice.addEventListener("gattserverdisconnected", onDisconnect);
@@ -394,7 +433,12 @@ async function connect() {
         setCardDisconnected();
         var saved = getLastBtDevice();
         if (saved) showSavedDevice(saved);
-        if (e.name === "NotFoundError") return;
+        if (e.name === "NotFoundError") {
+            // The user closed the chooser. The list of the usual scan stays
+            // empty for a unit that does not advertise the control service.
+            if (!byName) scanByName.style.display = "";
+            return;
+        }
         if (isUnsupportedDevice(e)) {
             releaseUnsupported(bleDevice);
             ST.showError(
@@ -412,7 +456,7 @@ async function reconnect() {
     // holds no device. With no permitted device, the user selects one.
     if (!bleDevice || !bleDevice.gatt) {
         const prev = (await permittedDevices())[0];
-        if (!prev) return connect();
+        if (!prev) return connect(false);
         bleDevice = prev;
         bleDevice.addEventListener("gattserverdisconnected", onDisconnect);
     }
@@ -435,6 +479,11 @@ async function reconnect() {
             releaseUnsupported(bleDevice);
             ST.addLogEntry("The browser cannot control the saved entry");
             return reconnect();
+        }
+        if (isUnknownToBrowser(e)) {
+            // The page keeps the device. A selection in the chooser replaces it.
+            ST.addLogEntry("The browser needs a scan to find the saved device");
+            return connect(false);
         }
         linkWanted = false;
         ST.showError("Reconnect failed: " + e.message);
@@ -555,7 +604,12 @@ function autoReconnect(attempt, request) {
     }, delay);
 }
 
-connectBtn.addEventListener("click", connect);
+connectBtn.addEventListener("click", function () {
+    connect(false);
+});
+scanByNameBtn.addEventListener("click", function () {
+    connect(true);
+});
 
 // ---------- Notification handler ----------
 
