@@ -560,6 +560,24 @@ main {
   margin-bottom: 0;
 }
 
+/* The offer of a scan by name, after a scan that the user cancelled */
+.scan-by-name {
+  margin-top: 12px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.link-button {
+  /* The vertical padding gives a touch target of more than 24px */
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .connection-controls.slim .btn {
   max-width: none;
 }
