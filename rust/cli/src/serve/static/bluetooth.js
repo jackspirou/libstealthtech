@@ -183,37 +183,61 @@ function showSavedDevice(device) {
     });
 }
 
+// A couch that also has an audio pairing with the computer has two entries
+// in Chrome with the same name. Only the Low Energy entry has the control
+// service. A connection to the Classic entry fails with this error.
+function isUnsupportedDevice(e) {
+    return e.name === "NetworkError" && /unsupported device/i.test(e.message || "");
+}
+
+// The ids of the devices that failed with that error since the page loaded.
+const unsupportedIds = new Set();
+
+// Stop the use of a device that the browser cannot control. Without the
+// permission, getDevices() does not give the device after a later load of
+// the page. A browser without forget() keeps the permission.
+function releaseUnsupported(device) {
+    device.removeEventListener("gattserverdisconnected", onDisconnect);
+    unsupportedIds.add(device.id);
+    if (bleDevice === device) bleDevice = null;
+    if (typeof device.forget === "function") device.forget().catch(function () {});
+}
+
+// The devices that the page can connect to without the chooser. A saved id
+// selects only its device, because a different device with the same name can
+// be the Classic entry. With no saved id, the name selects the devices.
+async function permittedDevices() {
+    if (!navigator.bluetooth || !navigator.bluetooth.getDevices) return [];
+    var devices;
+    try {
+        devices = await navigator.bluetooth.getDevices();
+    } catch (e) {
+        return [];
+    }
+    var stored = getLastBtDevice() || {};
+    return devices.filter(function (d) {
+        if (unsupportedIds.has(d.id)) return false;
+        if (stored.id) return d.id === stored.id;
+        return d.name && DEVICE_NAME_RE.test(d.name);
+    });
+}
+
 async function checkPreviousDevices() {
-    // Try the Web Bluetooth getDevices() API first
-    if (navigator.bluetooth && navigator.bluetooth.getDevices) {
-        try {
-            const devices = await navigator.bluetooth.getDevices();
-            var stored = getLastBtDevice() || {};
-            const prev =
-                (stored.id && devices.find((d) => d.id === stored.id)) ||
-                devices.find((d) => d.name && DEVICE_NAME_RE.test(d.name));
-            if (prev) {
-                bleDevice = prev;
-                bleDevice.addEventListener("gattserverdisconnected", onDisconnect);
-                if (stored.id && prev.id && stored.id !== prev.id) {
-                    delete stored.firmware;
-                    delete stored.subwoofer;
-                }
-                if (prev.id) stored.id = prev.id;
-                stored.name = prev.name;
-                showSavedDevice(stored);
-                return;
-            }
-        } catch (e) {
-            // getDevices() not supported or no permissions -- ignore
-        }
+    const stored = getLastBtDevice();
+    const prev = (await permittedDevices())[0];
+    if (prev) {
+        bleDevice = prev;
+        bleDevice.addEventListener("gattserverdisconnected", onDisconnect);
+        const shown = stored || {};
+        if (prev.id) shown.id = prev.id;
+        shown.name = prev.name;
+        showSavedDevice(shown);
+        return;
     }
 
-    // Fall back to localStorage for browsers where getDevices() is unavailable
-    const saved = getLastBtDevice();
-    if (saved) {
-        showSavedDevice(saved);
-    }
+    // No permitted device: show the device that storage has. Its Reconnect
+    // button opens the chooser.
+    if (stored) showSavedDevice(stored);
 }
 
 // ---------- BLE GATT setup ----------
@@ -366,38 +390,31 @@ async function connect() {
     } catch (e) {
         if (replaced(request)) return;
         linkWanted = false;
-        if (e.name === "NotFoundError") {
-            setStatusDisconnected();
-            setCardDisconnected();
+        setStatusDisconnected();
+        setCardDisconnected();
+        var saved = getLastBtDevice();
+        if (saved) showSavedDevice(saved);
+        if (e.name === "NotFoundError") return;
+        if (isUnsupportedDevice(e)) {
+            releaseUnsupported(bleDevice);
+            ST.showError(
+                "Connection failed: the browser cannot control this entry. It can be the audio entry of the couch. " +
+                    "Scan again and select the other entry with the same name.",
+            );
             return;
         }
         ST.showError("Connection failed: " + e.message);
-        setStatusDisconnected();
-        setCardDisconnected();
     }
 }
 
 async function reconnect() {
-    // Try to recover bleDevice via getDevices() if we only have localStorage
+    // After a load of the page, or after the release of a device, the page
+    // holds no device. With no permitted device, the user selects one.
     if (!bleDevice || !bleDevice.gatt) {
-        if (navigator.bluetooth && navigator.bluetooth.getDevices) {
-            try {
-                const devices = await navigator.bluetooth.getDevices();
-                const stored = getLastBtDevice();
-                const prev =
-                    (stored && stored.id && devices.find((d) => d.id === stored.id)) ||
-                    devices.find((d) => d.name && DEVICE_NAME_RE.test(d.name));
-                if (prev) {
-                    bleDevice = prev;
-                    bleDevice.addEventListener("gattserverdisconnected", onDisconnect);
-                }
-            } catch (e) {
-                // getDevices() unavailable — fall through
-            }
-        }
-        if (!bleDevice || !bleDevice.gatt) {
-            return connect();
-        }
+        const prev = (await permittedDevices())[0];
+        if (!prev) return connect();
+        bleDevice = prev;
+        bleDevice.addEventListener("gattserverdisconnected", onDisconnect);
     }
 
     const request = newLinkRequest(true);
@@ -412,6 +429,13 @@ async function reconnect() {
         await requestInitialState(request);
     } catch (e) {
         if (replaced(request)) return;
+        if (isUnsupportedDevice(e)) {
+            // Each attempt releases its device, so the attempts end at the
+            // chooser when no permitted device connects.
+            releaseUnsupported(bleDevice);
+            ST.addLogEntry("The browser cannot control the saved entry");
+            return reconnect();
+        }
         linkWanted = false;
         ST.showError("Reconnect failed: " + e.message);
         setStatusDisconnected();
