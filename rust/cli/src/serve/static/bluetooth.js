@@ -47,6 +47,8 @@ const compatBanner = $("#compat-banner");
 const connectionPanel = $("#connection-panel");
 const connectingIndicator = $("#connecting-indicator");
 const connectingText = $("#connecting-text");
+const connectingHint = $("#connecting-hint");
+const connectingCancelBtn = $("#connecting-cancel-btn");
 const connectionControls = $("#connection-controls");
 const statusDot = $("#status-dot");
 const statusText = $("#status-text");
@@ -115,10 +117,16 @@ let linkWanted = false;
 // True while the attempts of an automatic reconnect are in progress.
 let reconnecting = false;
 let reconnectTimer = null;
+// Stops the wait for an advertisement that is in progress.
+let stopWatch = null;
+// True during a call that closes a link with no reaction of the disconnect
+// handler.
+let silentClose = false;
 
 function newLinkRequest(wanted) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
+    if (stopWatch) stopWatch();
     reconnecting = false;
     linkWanted = wanted;
     linkRequest += 1;
@@ -135,6 +143,30 @@ function replaced(request) {
         bleDevice.gatt.disconnect();
     }
     return true;
+}
+
+// Close the link of `device`, or stop its connection attempt, with no
+// reaction of the disconnect handler. The browser sends the disconnect event
+// of an open link before disconnect() returns.
+function closeLinkQuietly(device) {
+    if (!device || !device.gatt) return;
+    silentClose = true;
+    try {
+        device.gatt.disconnect();
+    } catch (e) {
+        // The browser has no Bluetooth service for the page, so no link is open
+    } finally {
+        silentClose = false;
+    }
+}
+
+// End a request that failed. No link stays open, because the page shows
+// "Disconnected" then, and only one Bluetooth client can hold the couch.
+function endFailedRequest() {
+    newLinkRequest(false);
+    bleConnected = false;
+    charCache = {};
+    closeLinkQuietly(bleDevice);
 }
 
 // ---------- Browser compat gate ----------
@@ -200,18 +232,32 @@ function showSavedDevice(device) {
         orEl: btScanDivider,
         controlsEl: connectionControls,
         onReconnect: reconnect,
-        onForget: function () {
-            storage.remove(BT_DEVICE_KEY);
-            // With no saved device, the name selects the permitted devices.
-            forgetPermitted();
-            if (bleDevice) bleDevice.removeEventListener("gattserverdisconnected", onDisconnect);
-            bleDevice = null;
-            btSavedDevice.style.display = "none";
-            btSavedDevice.innerHTML = "";
-            if (btScanDivider) btScanDivider.style.display = "none";
-            if (connectionControls) connectionControls.classList.remove("slim");
-        },
+        onForget: forgetCouch,
     });
+}
+
+// Forget the couch: end its link, remove the saved device, and remove the
+// permission of the browser. The Forget button of the card and the resets of
+// the settings use this function.
+function forgetCouch() {
+    const held = bleDevice;
+    // The browser closes the link of a device that loses its permission. A
+    // disconnect request comes first, so that no automatic reconnect starts.
+    if (bleConnected || linkWanted) disconnect();
+    storage.remove(BT_DEVICE_KEY);
+    // With no saved device, the name selects the permitted devices.
+    forgetPermitted();
+    if (held) {
+        held.removeEventListener("gattserverdisconnected", onDisconnect);
+        // getDevices() does not give a device that the browser does not
+        // know, so the held device has its own call.
+        if (typeof held.forget === "function") held.forget().catch(function () {});
+    }
+    bleDevice = null;
+    btSavedDevice.style.display = "none";
+    btSavedDevice.innerHTML = "";
+    if (btScanDivider) btScanDivider.style.display = "none";
+    if (connectionControls) connectionControls.classList.remove("slim");
 }
 
 // A couch that also has an audio pairing with the computer has two entries
@@ -221,9 +267,10 @@ function isUnsupportedDevice(e) {
     return e.name === "NetworkError" && /unsupported device/i.test(e.message || "");
 }
 
-// The browser does not know a device after some minutes with no link. A
-// connection to the device then fails with this error until a scan finds the
-// device again.
+// The browser does not know a device that has no open link and that sent no
+// advertisement for 3 minutes. The time of a link counts, because the browser
+// receives no advertisement during a link. A connection to the device then
+// fails with this error until the browser receives an advertisement again.
 function isUnknownToBrowser(e) {
     return e.name === "NetworkError" && /no longer in range/i.test(e.message || "");
 }
@@ -309,6 +356,126 @@ async function setupGatt() {
     upstreamChar.addEventListener("characteristicvaluechanged", onNotification);
 }
 
+// The time limit of the setup of a link. The card shows this time.
+const SETUP_TIMEOUT_MS = 30000;
+
+// Set up the link of the held device for `request`, with a time limit. A
+// setup that fails leaves no open link.
+async function openLink(request) {
+    const device = bleDevice;
+    const setup = setupGatt();
+    let timer;
+    let late = false;
+    const limit = new Promise(function (resolve, reject) {
+        timer = setTimeout(function () {
+            late = true;
+            reject(new Error("The couch did not answer in " + SETUP_TIMEOUT_MS / 1000 + " seconds."));
+        }, SETUP_TIMEOUT_MS);
+    });
+    try {
+        await Promise.race([setup, limit]);
+    } catch (e) {
+        // A later request can use the same device, so its link stays.
+        if (request === linkRequest) closeLinkQuietly(device);
+        if (late) {
+            // A browser that cannot stop a connection attempt can open the
+            // link after the time limit.
+            setup.catch(function () {}).then(function () {
+                if (device !== bleDevice || (!bleConnected && !linkWanted)) closeLinkQuietly(device);
+            });
+        }
+        throw e;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// The time limit of the wait for an advertisement. A couch can take a minute
+// or two to advertise after the end of a link.
+const WATCH_TIMEOUT_MS = 120000;
+
+// Wait until the browser receives an advertisement of `device`. The browser
+// then knows the device again, and a connection can start. The result is
+// true for an advertisement, false for none in the time limit or for a later
+// request, and null when the browser refuses the watch.
+function waitForAdvertisement(device) {
+    return new Promise(function (resolve) {
+        let watch = null;
+        let done = false;
+        function finish(result) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            stopWatch = null;
+            device.removeEventListener("advertisementreceived", onAdvertisement);
+            window.removeEventListener("focus", resume);
+            document.removeEventListener("visibilitychange", resume);
+            watch.abort();
+            resolve(result);
+        }
+        function onAdvertisement() {
+            finish(true);
+        }
+        // The browser ends a watch with no event when the tab goes into the
+        // background, and the device then does not start a new watch until
+        // the page aborts the old one.
+        function start() {
+            if (watch) watch.abort();
+            const current = new AbortController();
+            watch = current;
+            // The browser can refuse the watch in the call or in its result.
+            new Promise(function (started) {
+                started(device.watchAdvertisements({ signal: current.signal }));
+            }).catch(function () {
+                if (watch === current) finish(null);
+            });
+        }
+        function resume() {
+            if (document.visibilityState === "visible") start();
+        }
+        const timer = setTimeout(function () {
+            finish(false);
+        }, WATCH_TIMEOUT_MS);
+        stopWatch = function () {
+            finish(false);
+        };
+        device.addEventListener("advertisementreceived", onAdvertisement);
+        window.addEventListener("focus", resume);
+        document.addEventListener("visibilitychange", resume);
+        start();
+    });
+}
+
+// The error of a wait that received no advertisement of the couch.
+const COUCH_NOT_FOUND = "CouchNotFoundError";
+
+// Open the link of the held device for `request`. For a device that the
+// browser does not know, wait for an advertisement, then open the link. The
+// error of the first attempt comes back from a browser that cannot watch.
+async function openHeldLink(request) {
+    let unknown;
+    try {
+        await openLink(request);
+        return;
+    } catch (e) {
+        if (request !== linkRequest || !isUnknownToBrowser(e)) throw e;
+        if (typeof bleDevice.watchAdvertisements !== "function") throw e;
+        unknown = e;
+    }
+    const name = bleDevice.name || "the couch";
+    ST.addLogEntry("The browser looks for the saved device");
+    setCardConnecting("Looking for " + name + "...", "This can take up to 2 minutes. Keep this tab in front.");
+    const found = await waitForAdvertisement(bleDevice);
+    if (request !== linkRequest || found === null) throw unknown;
+    if (!found) {
+        const e = new Error("The browser did not find the couch. Make sure that the couch has power, then try again.");
+        e.name = COUCH_NOT_FOUND;
+        throw e;
+    }
+    setCardConnecting("Reconnecting to " + name + "...");
+    await openLink(request);
+}
+
 const INITIAL_FIRMWARE_DELAY_MS = 500;
 
 async function requestInitialState(request) {
@@ -381,10 +548,13 @@ function setStatusDisconnected() {
     statusText.textContent = "Disconnected";
 }
 
-function setCardConnecting(message) {
+// Show the progress of connection work. With no `hint`, the card shows the
+// time limit of the setup of a link.
+function setCardConnecting(message, hint) {
     if (connectionPanel) connectionPanel.dataset.state = "connecting";
     if (connectingIndicator) connectingIndicator.style.display = "";
     if (connectingText) connectingText.textContent = message || "Connecting...";
+    if (connectingHint) connectingHint.textContent = hint || "This may take up to 30 seconds";
     if (connectionControls) connectionControls.style.display = "none";
     if (btSavedDevice) btSavedDevice.style.display = "none";
     if (btScanDivider) btScanDivider.style.display = "none";
@@ -401,13 +571,19 @@ function setCardDisconnected() {
 // ---------- Connect ----------
 
 // Let the user select a device in the chooser, then connect to it. `byName`
-// selects the filters of the chooser.
-async function connect(byName) {
+// selects the filters of the chooser. `lost` is true when the chooser opens
+// for a saved device that the browser must find again.
+async function connect(byName, lost) {
     const request = newLinkRequest(true);
     try {
         statusDot.className = "status-dot connecting";
         statusText.textContent = "Connecting...";
-        setCardConnecting("Connecting...");
+        setCardConnecting(
+            "Select the couch in the list of the browser",
+            lost
+                ? "The browser lost track of the saved couch, so it must scan again."
+                : "The browser scans for the couch.",
+        );
 
         await wasmReady;
         // The browser opens the device chooser only for a recent click. After
@@ -421,14 +597,16 @@ async function connect(byName) {
             optionalServices: [SERVICE_UUID],
         });
         bleDevice.addEventListener("gattserverdisconnected", onDisconnect);
+        if (replaced(request)) return;
+        setCardConnecting("Connecting to " + (bleDevice.name || "device") + "...");
 
-        await setupGatt();
+        await openLink(request);
         if (replaced(request)) return;
         onConnected();
         await requestInitialState(request);
     } catch (e) {
         if (replaced(request)) return;
-        linkWanted = false;
+        endFailedRequest();
         setStatusDisconnected();
         setCardDisconnected();
         var saved = getLastBtDevice();
@@ -456,7 +634,7 @@ async function reconnect() {
     // holds no device. With no permitted device, the user selects one.
     if (!bleDevice || !bleDevice.gatt) {
         const prev = (await permittedDevices())[0];
-        if (!prev) return connect(false);
+        if (!prev) return connect(false, true);
         bleDevice = prev;
         bleDevice.addEventListener("gattserverdisconnected", onDisconnect);
     }
@@ -467,7 +645,7 @@ async function reconnect() {
         statusText.textContent = "Reconnecting...";
         setCardConnecting("Reconnecting to " + (bleDevice.name || "device") + "...");
 
-        await setupGatt();
+        await openHeldLink(request);
         if (replaced(request)) return;
         onConnected();
         await requestInitialState(request);
@@ -481,11 +659,13 @@ async function reconnect() {
             return reconnect();
         }
         if (isUnknownToBrowser(e)) {
-            // The page keeps the device. A selection in the chooser replaces it.
+            // The browser cannot watch for the device, so the user finds it
+            // in the chooser. The page keeps the device. A selection in the
+            // chooser replaces it.
             ST.addLogEntry("The browser needs a scan to find the saved device");
-            return connect(false);
+            return connect(false, true);
         }
-        linkWanted = false;
+        endFailedRequest();
         ST.showError("Reconnect failed: " + e.message);
         setStatusDisconnected();
         setCardDisconnected();
@@ -518,6 +698,7 @@ function onConnected() {
 }
 
 function onDisconnect() {
+    if (silentClose) return;
     bleConnected = false;
     charCache = {};
 
@@ -555,7 +736,9 @@ async function disconnect() {
         // onDisconnect handler will fire via gattserverdisconnected event
         return;
     }
-    // Fallback cleanup (no gattserverdisconnected event will fire)
+    // No link is open, so no gattserverdisconnected event follows. This call
+    // stops a connection attempt that is in progress.
+    closeLinkQuietly(bleDevice);
     bleConnected = false;
     charCache = {};
     _intentionalDisconnect = false;
@@ -572,17 +755,21 @@ async function disconnect() {
 var MAX_AUTO_RECONNECT = 3;
 var AUTO_RECONNECT_DELAYS = [1500, 3000, 5000];
 
+// End the automatic reconnect with no link. The card shows the saved device.
+function endAutoReconnect(message) {
+    endFailedRequest();
+    if (ST.isActiveTransport("bluetooth")) {
+        ST.updateUI({ connected: false });
+    }
+    var saved = getLastBtDevice();
+    if (saved) showSavedDevice(saved);
+    ST.addLogEntry(message);
+}
+
 // Make attempt number `attempt` of the automatic reconnect of `request`.
 function autoReconnect(attempt, request) {
     if (attempt >= MAX_AUTO_RECONNECT) {
-        reconnecting = false;
-        linkWanted = false;
-        if (ST.isActiveTransport("bluetooth")) {
-            ST.updateUI({ connected: false });
-        }
-        var saved = getLastBtDevice();
-        if (saved) showSavedDevice(saved);
-        ST.addLogEntry("Reconnect failed after " + MAX_AUTO_RECONNECT + " attempts");
+        endAutoReconnect("Reconnect failed after " + MAX_AUTO_RECONNECT + " attempts");
         return;
     }
 
@@ -591,13 +778,23 @@ function autoReconnect(attempt, request) {
     reconnectTimer = setTimeout(async function () {
         reconnectTimer = null;
         try {
-            await setupGatt();
+            await openHeldLink(request);
             if (replaced(request)) return;
             reconnecting = false;
             onConnected();
             await requestInitialState(request);
         } catch (e) {
             if (replaced(request)) return;
+            // A later attempt cannot connect to a device that the browser
+            // does not know, and the chooser needs a click.
+            if (isUnknownToBrowser(e)) {
+                endAutoReconnect("Reconnect stopped: the browser needs a scan to find the couch. Select Reconnect.");
+                return;
+            }
+            if (e.name === COUCH_NOT_FOUND) {
+                endAutoReconnect("Reconnect stopped: " + e.message);
+                return;
+            }
             ST.addLogEntry("Reconnect attempt " + (attempt + 1) + " failed");
             autoReconnect(attempt + 1, request);
         }
@@ -610,6 +807,8 @@ connectBtn.addEventListener("click", function () {
 scanByNameBtn.addEventListener("click", function () {
     connect(true);
 });
+// A page that the browser kept from an earlier version has no Cancel button.
+if (connectingCancelBtn) connectingCancelBtn.addEventListener("click", disconnect);
 
 // ---------- Notification handler ----------
 
@@ -695,6 +894,7 @@ ST.registerTransport("bluetooth", {
     // later.
     isConnected: function () { return bleConnected || linkWanted; },
     disconnect: disconnect,
+    forget: forgetCouch,
     send: send,
     requestState: requestState,
 });

@@ -1393,6 +1393,11 @@
       hideTip();
     },
     forgetDevices: function () {
+      // A transport can hold more than the saved device, such as a
+      // permission of the browser.
+      Object.keys(transports).forEach(function (name) {
+        if (transports[name].forget) transports[name].forget();
+      });
       storage.remove(DEVICE_KEYS.server);
       storage.remove(DEVICE_KEYS.bluetooth);
       savedDeviceRows.forEach(function (row) {
