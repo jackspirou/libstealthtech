@@ -16,7 +16,6 @@
   var showModal = ST.showModal;
   var showConfirm = ST.showConfirm;
   var trackEvent = ST.trackEvent;
-  var trackSuccess = ST.trackSuccess;
   var getActiveTransport = ST.getActiveTransport;
   var controlsEnabled = ST.controlsEnabled;
   var poweredOn = ST.poweredOn;
@@ -415,7 +414,7 @@
     else dropHeldValues();
   }
 
-  function sendProfileCommands(profile, onSuccess, onError) {
+  function sendProfileCommands(profile, onError) {
     var gen = ++_profileGeneration;
     // The settle timer of an earlier profile must not end this transition
     clearTimeout(_transitionTimer);
@@ -484,8 +483,6 @@
             active.requestState().catch(function () {});
           }
         }, 800);
-
-        if (onSuccess) onSuccess();
       })
       .catch(function (e) {
         if (stale()) return;
@@ -503,9 +500,7 @@
     activeProfileName = profile.name;
     renderProfiles();
 
-    sendProfileCommands(profile, function () {
-      trackSuccess();
-    }, function (e) {
+    sendProfileCommands(profile, function (e) {
       activeProfileName = null;
       renderProfiles();
       showError(

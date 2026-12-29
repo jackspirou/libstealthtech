@@ -64,16 +64,6 @@ All custom events tracked across the app.
 | `profile_apply` | `name` | Existing profile activated |
 | `profile_delete` | `name` | Profile deleted |
 
-### Tip / Ko-fi
-
-| Event | Parameters | Trigger |
-|---|---|---|
-| `tip_shown` | `action_count`, `times_dismissed` | Ko-fi tip tooltip becomes visible |
-| `tip_dismissed` | `action_count`, `times_dismissed` | User closes the tip tooltip (X button) |
-| `kofi_click` | `action_count`, `times_dismissed` | User clicks the Ko-fi link |
-
-**Tip logic:** The tooltip first appears after 5 successful device actions (`FIRST_SHOW`). If dismissed, it re-appears after 25 more actions (`RESHOW_GAP`). Once the user clicks Ko-fi, it never shows again.
-
 ---
 
 ## GA4 Admin Setup
@@ -97,7 +87,6 @@ Register these at **Admin > Data Display > Custom Definitions > Create custom di
 | Card ID | Event | `card` | Which card section (connection, system, profiles, input, music, mode, volume, eq, shape, log) |
 | Card Collapsed | Event | `collapsed` | Whether the card was collapsed (true) or expanded (false) |
 | Theme | Event | `theme` | Selected theme (auto, light, dark) |
-| Times Dismissed | Event | `times_dismissed` | Number of times the user has dismissed the Ko-fi tip |
 | App Source | Event | `app_source` | `local` for the page of `stealthtech serve`. The exported site does not send it, so its events show `(not set)` |
 
 ### Custom Metrics
@@ -107,7 +96,6 @@ Register these at **Admin > Data Display > Custom Definitions > Custom metrics t
 | Metric Name | Scope | Event Parameter | Unit | Description |
 |---|---|---|---|---|
 | Slider Value | Event | `value` | Standard | The value set on a slider control |
-| Action Count | Event | `action_count` | Standard | Number of successful device actions at the time a tip event fires |
 
 ### Key Events (Conversions)
 
@@ -117,8 +105,6 @@ Mark these at **Admin > Data Display > Events** by toggling **Mark as key event*
 |---|---|
 | `device_connected` | Core activation — user successfully paired with a device |
 | `profile_create` | Power user engagement — user invested in customization |
-| `kofi_click` | Monetization — user clicked through to support |
-| `tip_shown` | Tip prompt reach — measures how many users see the ask |
 
 > Key events won't appear in the list until they fire for the first time (may take 24–48 hours after deploy).
 
@@ -187,45 +173,6 @@ Mark these at **Admin > Data Display > Events** by toggling **Mark as key event*
 1. Use the built-in **Reports > Engagement > Events** report
 2. Key metrics: events per session, average engagement time
 3. No custom setup needed — GA4 tracks this automatically
-
-### 7. Tip Conversion Funnel
-
-**Purpose:** Measure whether the Ko-fi tip prompt converts to clicks.
-
-1. **Explore > Funnel exploration**
-2. Name: `Tip Conversion Funnel`
-3. Steps:
-   - Step 1: `tip_shown`
-   - Step 2: `kofi_click` (conversion) or `tip_dismissed` (drop-off)
-4. Shows the conversion rate from prompt to click
-5. Break down by `times_dismissed` dimension to see if repeated prompts improve or reduce conversion
-
-### 8. Tip Impact on Engagement
-
-**Purpose:** Determine if showing the tip hurts user engagement (do users leave or stop using the app after seeing it?).
-
-1. **Explore > Free form**
-2. Name: `Tip Impact on Engagement`
-3. Create two **Segments**:
-   - **Saw Tip:** Users where `tip_shown` event count > 0
-   - **Never Saw Tip:** Users where `tip_shown` event count = 0
-4. **Metrics:** Average engagement time, Events per session, Sessions
-5. **Visualization:** Comparison table
-6. If "Saw Tip" users have lower engagement time or fewer return sessions, the tip prompt may be hurting retention
-
-### 9. Tip Timing Analysis
-
-**Purpose:** Find the optimal number of actions before showing the tip.
-
-1. **Explore > Free form**
-2. Name: `Tip Timing Analysis`
-3. **Filter:** Event name = `kofi_click`
-4. **Dimensions:** Action Count (custom metric), Times Dismissed (custom dimension)
-5. **Metrics:** Event count
-6. Interpretation:
-   - If most conversions happen at action count ~5 (first show), `FIRST_SHOW = 5` is well tuned
-   - If conversions increase after dismissals, the re-show logic is working
-   - If very few convert after 2+ dismissals, consider capping the number of re-shows
 
 ---
 
