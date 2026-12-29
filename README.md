@@ -4,7 +4,6 @@
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://www.rust-lang.org)
-[![Ko-fi](https://img.shields.io/badge/Buy_Me_a_Coffee-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/jackspirou)
 
 The Lovesac StealthTech system is a Harman Kardon surround sound system embedded in
 modular furniture, controlled via a BLE-connected mobile app that is notoriously
@@ -21,21 +20,6 @@ instantly via Web Bluetooth.
 <p align="center">
   <img src="docs/screenshot.png" alt="StealthTech Remote web app connected to a Sound + Charge system" width="400">
 </p>
-
-## Support
-
-If this project saved you from the official app, consider buying me a coffee :)
-
-```
-    ( (
-     ) )
-  .-------.
-  |       |]
-  \       /
-   `-----'
-```
-
-[![Ko-fi](https://img.shields.io/badge/Buy_Me_a_Coffee-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/jackspirou)
 
 ## Repository Structure
 

@@ -200,7 +200,6 @@ header h1 {
 /* ---------- Header Icon Buttons and Docs Link ---------- */
 .header-icon-btn,
 .github-link,
-.kofi-link,
 .docs-link {
   background: var(--bg-input);
   border: 1px solid var(--border);
@@ -214,8 +213,7 @@ header h1 {
 }
 
 .header-icon-btn,
-.github-link,
-.kofi-link {
+.github-link {
   width: 36px;
   height: 36px;
   display: flex;
@@ -230,7 +228,6 @@ header h1 {
 
 .header-icon-btn:hover,
 .github-link:hover,
-.kofi-link:hover,
 .docs-link:hover {
   background: var(--border);
   color: var(--text-primary);
@@ -241,67 +238,6 @@ header h1 {
   font-weight: 600;
   color: var(--text-secondary);
   padding: 6px 12px;
-}
-
-.kofi-wrap {
-  position: relative;
-}
-
-/* The tip has the inverted colors of the theme */
-.tip-tooltip {
-  position: absolute;
-  top: calc(100% + 10px);
-  right: 0;
-  width: max-content;
-  max-width: min(520px, 90vw);
-  background: var(--text-primary);
-  border: 1px solid var(--text-primary);
-  border-radius: var(--radius-sm);
-  padding: 10px 32px 10px 12px;
-  font-size: 0.82rem;
-  color: var(--bg-card);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
-  z-index: 150;
-  opacity: 0;
-  transform: translateY(-4px);
-  pointer-events: none;
-  transition:
-    opacity 0.25s ease,
-    transform 0.25s ease;
-}
-
-.tip-tooltip.visible {
-  opacity: 1;
-  transform: translateY(0);
-  pointer-events: auto;
-}
-
-.tip-tooltip-arrow {
-  position: absolute;
-  top: -6px;
-  right: 13px;
-  width: 10px;
-  height: 10px;
-  background: var(--text-primary);
-  transform: rotate(45deg);
-}
-
-.tip-tooltip-close {
-  position: absolute;
-  top: 4px;
-  right: 6px;
-  background: none;
-  border: none;
-  color: inherit;
-  opacity: 0.7;
-  font-size: 1rem;
-  cursor: pointer;
-  padding: 2px 4px;
-  line-height: 1;
-}
-
-.tip-tooltip-close:hover {
-  opacity: 1;
 }
 
 /* ---------- Main Layout ---------- */
@@ -1115,7 +1051,6 @@ main {
 }
 
 .settings-reset-btn,
-.settings-reset-tip-btn,
 .settings-forget-devices-btn,
 .settings-clear-profiles-btn,
 .settings-reset-all-btn {
@@ -1658,8 +1593,7 @@ input[type="range"]::-moz-range-track {
   }
 
   .header-icon-btn,
-  .github-link,
-  .kofi-link {
+  .github-link {
     width: 32px;
     height: 32px;
   }

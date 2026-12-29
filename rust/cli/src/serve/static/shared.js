@@ -901,7 +901,6 @@
           slider._pending = false;
           if (state) updateUI(state);
           soundProfiles.controlChanged(profileFields[key]);
-          trackSuccess();
           trackEvent("slider_change", { slider: key, value: value });
         })
         .catch(function (e) {
@@ -949,7 +948,6 @@
       t.send(key, newValue)
         .then(function (state) {
           if (state) updateUI(state);
-          trackSuccess();
           trackEvent("toggle", { control: key, state: newValue });
         })
         .catch(function (e) {
@@ -980,7 +978,6 @@
         .then(function (state) {
           if (state) updateUI(state);
           soundProfiles.controlChanged("input");
-          trackSuccess();
           trackEvent("input_select", { input: input });
         })
         .catch(function (e) {
@@ -1011,7 +1008,6 @@
         .then(function (state) {
           if (state) updateUI(state);
           soundProfiles.controlChanged("soundMode");
-          trackSuccess();
           trackEvent("mode_select", { mode: mode });
         })
         .catch(function (e) {
@@ -1039,7 +1035,6 @@
       t.send("config-shape", shape)
         .then(function (state) {
           if (state) updateUI(state);
-          trackSuccess();
           trackEvent("shape_select", { shape: shape });
         })
         .catch(function (e) {
@@ -1067,7 +1062,6 @@
           cfg.sentTimer = setTimeout(function () {
             cfg.el.classList.remove("sent");
           }, 600);
-          trackSuccess();
           trackEvent("media_control", { action: cfg.action });
         })
         .catch(function (e) {
@@ -1084,75 +1078,6 @@
       trackEvent("disconnect_click");
       var t = getActiveTransport();
       if (t && t.disconnect) t.disconnect();
-    });
-  }
-
-  // ---------- Tip tooltip ----------
-
-  var TIP_ACTIONS_KEY = "stealthtech-tip-actions";
-  var TIP_DISMISSED_KEY = "stealthtech-tip-dismissed-count";
-  var TIP_CLICKED_KEY = "stealthtech-tip-clicked";
-  var FIRST_SHOW = 5;
-  var RESHOW_GAP = 25;
-
-  var tipTooltip = $("#tip-tooltip");
-  var tipClose = $("#tip-tooltip-close");
-  var kofiLink = $("#kofi-link");
-
-  var tipActions, tipDismissed, tipClicked;
-
-  // Memory copies of the stored tip counters, so a command reads no storage
-  function loadTipCounters() {
-    tipActions = parseInt(storage.get(TIP_ACTIONS_KEY) || "0", 10);
-    tipDismissed = parseInt(storage.get(TIP_DISMISSED_KEY) || "0", 10);
-    tipClicked = !!storage.get(TIP_CLICKED_KEY);
-  }
-  loadTipCounters();
-
-  // Another tab changed a tip counter, or cleared the storage (no key): read
-  // the memory copies again
-  window.addEventListener("storage", function (event) {
-    if (event.key !== null && event.key !== TIP_ACTIONS_KEY && event.key !== TIP_DISMISSED_KEY && event.key !== TIP_CLICKED_KEY) return;
-    loadTipCounters();
-  });
-
-  function trackSuccess() {
-    if (tipClicked) return;
-    tipActions += 1;
-    storage.set(TIP_ACTIONS_KEY, tipActions);
-    if (tipDismissed === 0 ? tipActions >= FIRST_SHOW : tipActions >= tipDismissed + RESHOW_GAP) showTip();
-  }
-
-  function tipDismissCount() {
-    if (tipDismissed === 0) return 0;
-    return Math.floor((tipActions - FIRST_SHOW) / RESHOW_GAP) + 1;
-  }
-
-  function showTip() {
-    if (tipTooltip) tipTooltip.classList.add("visible");
-    trackEvent("tip_shown", { action_count: tipActions, times_dismissed: tipDismissCount() });
-  }
-
-  function hideTip() {
-    if (tipTooltip) tipTooltip.classList.remove("visible");
-  }
-
-  if (tipClose) {
-    tipClose.addEventListener("click", function (e) {
-      e.preventDefault();
-      trackEvent("tip_dismissed", { action_count: tipActions, times_dismissed: tipDismissCount() + 1 });
-      tipDismissed = tipActions;
-      storage.set(TIP_DISMISSED_KEY, tipDismissed);
-      hideTip();
-    });
-  }
-
-  if (kofiLink) {
-    kofiLink.addEventListener("click", function () {
-      tipClicked = true;
-      storage.set(TIP_CLICKED_KEY, "1");
-      hideTip();
-      trackEvent("kofi_click", { action_count: tipActions, times_dismissed: tipDismissCount() });
     });
   }
 
@@ -1372,7 +1297,6 @@
     showStaleLog: showStaleLog,
     showToast: showToast,
     showConfirm: showConfirm,
-    trackSuccess: trackSuccess,
     controlsEnabled: controlsEnabled,
     poweredOn: function () {
       return devicePoweredOn === true;
@@ -1384,13 +1308,6 @@
     showProfileValues: showProfileValues,
     registerProfiles: function (owner) {
       soundProfiles = owner;
-    },
-    resetTip: function () {
-      storage.remove(TIP_ACTIONS_KEY);
-      storage.remove(TIP_DISMISSED_KEY);
-      storage.remove(TIP_CLICKED_KEY);
-      loadTipCounters();
-      hideTip();
     },
     forgetDevices: function () {
       // A transport can hold more than the saved device, such as a
@@ -1414,7 +1331,7 @@
     // still run.
     resetAll: function () {
       setTheme("auto");
-      ["resetLayout", "resetTip", "forgetDevices", "clearProfiles"].forEach(function (name) {
+      ["resetLayout", "forgetDevices", "clearProfiles"].forEach(function (name) {
         if (typeof StealthTech[name] !== "function") return;
         try {
           StealthTech[name]();

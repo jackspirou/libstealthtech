@@ -42,10 +42,6 @@
         '<button class="btn btn-secondary settings-reset-btn">Reset Layout</button>' +
         "</div>" +
         '<div class="settings-section">' +
-        '<span class="settings-label">Tips</span>' +
-        '<button class="btn btn-secondary settings-reset-tip-btn">Reset Tip Memory</button>' +
-        "</div>" +
-        '<div class="settings-section">' +
         '<span class="settings-label">Saved Devices</span>' +
         '<button class="btn btn-secondary settings-forget-devices-btn">Forget Saved Devices</button>' +
         "</div>" +
@@ -74,12 +70,6 @@
       m.close();
       ST.resetLayout();
       showToast("Layout reset");
-    });
-
-    m.overlay.querySelector(".settings-reset-tip-btn").addEventListener("click", function () {
-      m.close();
-      StealthTech.resetTip();
-      showToast("Tips reset");
     });
 
     m.overlay.querySelector(".settings-forget-devices-btn").addEventListener("click", function () {
@@ -113,7 +103,7 @@
       m.close();
       showConfirm(
         "Reset everything?",
-        "This resets the appearance, the layout, and the tips, forgets the saved devices, and deletes all sound profiles. You cannot undo this.",
+        "This resets the appearance and layout, forgets the saved devices, and deletes all sound profiles. You cannot undo this.",
         function () {
           StealthTech.resetAll();
           showToast("Everything reset");
